@@ -29,6 +29,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from .steam_library import game_name as steam_game_name
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_GAME = 'default'
@@ -109,23 +111,6 @@ def detect_display(drm: Path = Path('/sys/class/drm')) -> Optional[str]:
 
 def stats_key(game: str, display: Optional[str]) -> str:
     return f'{game}@{display}' if display else game
-
-
-def steam_game_name(game: str, home: Optional[Path] = None) -> Optional[str]:
-    """Название из appmanifest_<id>.acf основной библиотеки Steam (если найдётся)."""
-    if not game.startswith('steam:'):
-        return None
-    appid = game.split(':', 1)[1]
-    home = home or Path(os.environ.get('DECKY_USER_HOME', '/home/deck'))
-    for lib in (home / '.local/share/Steam/steamapps', home / '.steam/steam/steamapps'):
-        try:
-            text = (lib / f'appmanifest_{appid}.acf').read_text(errors='replace')
-        except OSError:
-            continue
-        m = re.search(r'"name"\s+"([^"]+)"', text)
-        if m:
-            return m.group(1)
-    return None
 
 
 class GameStats:

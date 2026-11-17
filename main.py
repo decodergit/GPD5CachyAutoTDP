@@ -56,6 +56,7 @@ from backend.cpu_online import restore_all_cpus
 from backend.fan_controller import FanController, FanControllerException
 from backend.mangohud_controller import MangoHudController
 from backend.version import version as build_version
+from backend.steam_library import icon_for_game
 from backend import gui_lock
 
 # ---------------------------------------------------------------------------
@@ -345,6 +346,17 @@ class Plugin:
    r['monitor']=S.monitor.get_stats() if S.monitor else {'state':'stopped'}
    return r
   return await asyncio.to_thread(_stats)
+
+ # ---- игра ------------------------------------------------------------
+ @_safe(dict, 'get_game_icon')
+ async def get_game_icon(self):
+  """Иконка и название текущей игры из библиотеки Steam (data URL) — для панели.
+
+  Интерфейс запрашивает её, когда меняется определённая игра. Файл читается один
+  раз на игру: результат кешируется в backend/steam_library.py.
+  """
+  game=S.monitor.game if S.monitor else None
+  return await asyncio.to_thread(icon_for_game, game)
 
  # ---- AutoTDP ---------------------------------------------------------
  @_safe(False, 'start_monitor')

@@ -21,6 +21,7 @@ EXPECTED_RPC = {
     'set_check_interval', 'set_tdp', 'get_tdp_stats', 'get_fan_stats',
     'set_mangohud_display', 'set_fan_speed', 'get_fan_curve', 'set_fan_curve',
     'reset_fan_curve', 'set_fan_mode', 'enable_fan_control', 'disable_fan_control',
+    'get_game_icon',
 }
 REMOVED_RPC = {'set_epp', 'read_epp', 'set_platform_profile',
                'get_profiles', 'load_profile', 'save_profile', 'delete_profile'}
@@ -52,6 +53,48 @@ class PluginApiTest(unittest.TestCase):
         stats = asyncio.run(main.Plugin().get_stats())
         self.assertEqual(stats['tdp'], {'backend': 'none'})
         self.assertEqual(stats['monitor'], {'state': 'stopped'})
+
+
+class GameIconRpcTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix='autotdp-icon-')
+        self.home = os.path.join(tmp, 'home')
+        cache = os.path.join(self.home, '.local/share/Steam/appcache/librarycache/1088710')
+        os.makedirs(cache)
+        with open(os.path.join(cache, 'hash.jpg'), 'wb') as f:
+            f.write(b'\xff\xd8\xff\xe0' + b'\x00' * 32)
+        self.monitor = main.S.monitor
+        self._env = os.environ.get('DECKY_USER_HOME')
+        os.environ['DECKY_USER_HOME'] = self.home
+
+    def tearDown(self):
+        main.S.monitor = self.monitor
+        if self._env is None:
+            os.environ.pop('DECKY_USER_HOME', None)
+        else:
+            os.environ['DECKY_USER_HOME'] = self._env
+
+    def _monitor(self, game):
+        class Stub:
+            pass
+        stub = Stub()
+        stub.game = game
+        main.S.monitor = stub
+        return stub
+
+    def test_icon_of_the_current_game(self):
+        self._monitor('steam:1088710')
+        result = asyncio.run(main.Plugin().get_game_icon())
+        self.assertEqual(result['game'], 'steam:1088710')
+        self.assertTrue(result['data'].startswith('data:image/jpeg;base64,'))
+        self.assertEqual(result['source'], 'cache')
+
+    def test_no_game_and_non_steam_game_return_empty(self):
+        for game in (None, 'default'):
+            self._monitor(game)
+            result = asyncio.run(main.Plugin().get_game_icon())
+            self.assertIsNone(result['data'])
+            self.assertEqual(result['game'], game)
 
 
 if __name__ == '__main__':

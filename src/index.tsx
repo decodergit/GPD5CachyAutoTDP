@@ -69,6 +69,7 @@ function makeContent(serverAPI: ServerAPI) {
     const [stats,setStats] = useState<any>(null);
     const [error,setError] = useState<string>('');
     const [curveMsg,setCurveMsg]=useState<string>('');
+    const [gameIcon,setGameIcon]=useState<string|null>(null);
     const [limitsOpen, toggleLimits] = useFold('limits');
     const [advOpen, toggleAdv] = useFold('advanced');
     const [diagOpen, toggleDiag] = useFold('diag');
@@ -97,6 +98,20 @@ function makeContent(serverAPI: ServerAPI) {
       const timer=setInterval(refresh,2000);
       return () => clearInterval(timer);
     },[]);
+
+    // Иконка игры из библиотеки Steam: запрашивается, когда меняется определённая игра.
+    // Бэкенд отдаёт готовый data URL, поэтому странице не нужен доступ к файлам.
+    const gameId = stats && stats.monitor ? stats.monitor.game : null;
+    useEffect(() => {
+      let cancelled = false;
+      if (!gameId) { setGameIcon(null); return; }
+      rpc('get_game_icon').then((res:any) => {
+        if (cancelled) return;
+        const data = res && typeof res.data === 'string' && res.data.startsWith('data:image/') ? res.data : null;
+        setGameIcon(data);
+      });
+      return () => { cancelled = true; };
+    },[gameId]);
 
     if (!cfg) return <PanelSection><PanelSectionRow><span>{error || tr('status.connecting')}</span></PanelSectionRow></PanelSection>;
 
@@ -251,7 +266,10 @@ function makeContent(serverAPI: ServerAPI) {
               ]}/>
               <StatusLine text={tr('phase.'+phase)} tone={PHASE_TONE[phase] || 'dim'}/>
               {enabled && <HistoryChart history={m.history||[]} goal={goal} maxTdp={maxTdp} legend={tr('chart.legend')} unitW={W}/>}
-              <div style={{fontSize:12,color:COLORS.dim,marginTop:6}}>{gameLine}</div>
+              <div style={{display:'flex',alignItems:'center',gap:8,marginTop:6}}>
+                {gameIcon && <img src={gameIcon} alt="" style={{width:26,height:26,borderRadius:4,flex:'none'}}/>}
+                <div style={{fontSize:12,color:COLORS.dim,minWidth:0}}>{gameLine}</div>
+              </div>
             </div>
           </PanelSectionRow>
           {noFps && <PanelSectionRow><Banner tone="warn" text={tr('warn.noFps')}/></PanelSectionRow>}

@@ -618,6 +618,7 @@ var AutoTDP_Plugin = (function (React, ui) {
             const [stats, setStats] = React.useState(null);
             const [error, setError] = React.useState('');
             const [curveMsg, setCurveMsg] = React.useState('');
+            const [gameIcon, setGameIcon] = React.useState(null);
             const [limitsOpen, toggleLimits] = useFold('limits');
             const [advOpen, toggleAdv] = useFold('advanced');
             const [diagOpen, toggleDiag] = useFold('diag');
@@ -651,6 +652,23 @@ var AutoTDP_Plugin = (function (React, ui) {
                 const timer = setInterval(refresh, 2000);
                 return () => clearInterval(timer);
             }, []);
+            // Иконка игры из библиотеки Steam: запрашивается, когда меняется определённая игра.
+            // Бэкенд отдаёт готовый data URL, поэтому странице не нужен доступ к файлам.
+            const gameId = stats && stats.monitor ? stats.monitor.game : null;
+            React.useEffect(() => {
+                let cancelled = false;
+                if (!gameId) {
+                    setGameIcon(null);
+                    return;
+                }
+                rpc('get_game_icon').then((res) => {
+                    if (cancelled)
+                        return;
+                    const data = res && typeof res.data === 'string' && res.data.startsWith('data:image/') ? res.data : null;
+                    setGameIcon(data);
+                });
+                return () => { cancelled = true; };
+            }, [gameId]);
             if (!cfg)
                 return React.createElement(ui.PanelSection, null,
                     React.createElement(ui.PanelSectionRow, null,
@@ -810,7 +828,9 @@ var AutoTDP_Plugin = (function (React, ui) {
                                     ] }),
                                 React.createElement(StatusLine, { text: tr('phase.' + phase), tone: PHASE_TONE[phase] || 'dim' }),
                                 enabled && React.createElement(HistoryChart, { history: m.history || [], goal: goal, maxTdp: maxTdp, legend: tr('chart.legend'), unitW: W }),
-                                React.createElement("div", { style: { fontSize: 12, color: COLORS.dim, marginTop: 6 } }, gameLine))),
+                                React.createElement("div", { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 } },
+                                    gameIcon && React.createElement("img", { src: gameIcon, alt: "", style: { width: 26, height: 26, borderRadius: 4, flex: 'none' } }),
+                                    React.createElement("div", { style: { fontSize: 12, color: COLORS.dim, minWidth: 0 } }, gameLine)))),
                         noFps && React.createElement(ui.PanelSectionRow, null,
                             React.createElement(Banner, { tone: "warn", text: tr('warn.noFps') })),
                         React.createElement(ui.PanelSectionRow, null,

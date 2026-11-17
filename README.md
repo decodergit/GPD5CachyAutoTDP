@@ -31,6 +31,7 @@ The project is provided as-is under the MIT License. Hardware-control operations
 - **English and Русский interface.** By default the plugin follows the Steam language; it can be fixed under **More settings → Language** and is saved in the configuration.
 - **Poll interval** is adjustable in the interface: shorter reacts faster, at the cost of reading the MangoHud log more often.
 - **Search status.** The interface shows whether the controller is still looking for the lowest TDP, the levels it already trusts, and how many tries it made.
+- **Game name and icon.** The detected game is shown under the summary with its name and icon taken from the Steam library, including non-Steam shortcuts.
 - **Initialization errors** are listed in the Status section, so a missing backend or fan controller is visible without reading the log.
 - **Saved settings.** Target FPS, limits, Start TDP, the enabled state, the last TDP setpoint, the fan curve and the language survive restarts.
 
@@ -53,6 +54,12 @@ Each control cycle the plugin:
 7. The search bounds are forgotten when the scene becomes heavier (FPS drops below the goal at the found level), after any raise, and after 90 seconds. If FPS stays well above the goal after the search has finished, a new search starts from the current level.
 
 The TDP is always kept between the configured Minimum and Maximum. The Maximum never exceeds the hardware limit of 80 W.
+
+### Game detection
+
+The running game is identified from the Steam launch process (`reaper SteamLaunch AppId=<id>`), so both Steam games and shortcuts added to Steam are recognised; anything else shares one `default` record. The name comes from `steamapps/appmanifest_<id>.acf`, or from `shortcuts.vdf` for a shortcut. The icon is the Steam icon cache file in `appcache/librarycache/<id>/` (or the old `<id>_icon.jpg` layout), a custom `grid/<id>_icon.png`, or the icon path saved in the shortcut. The file is read once per game and handed to the panel as a data URL, so the Steam UI needs no file access.
+
+Working TDP levels are kept per game **and** display mode: the same game needs different power on the built-in 2K screen and docked on a 2K or 4K monitor.
 
 ### CPU and GPU load boost
 

@@ -2,6 +2,7 @@
 # Copyright (c) 2026 GPD5CachyAutoTDP Contributors
 """TDPMonitor: цикл управления на заглушках, буст, остановка, границы, смена режима."""
 
+import os
 import time
 import unittest
 from unittest import mock
@@ -142,6 +143,20 @@ class MonitorTest(TempSettings, unittest.TestCase):
         self.assertEqual(self.mon.max_tdp, 60)
         self.assertEqual(self.mon.target_fps, 50)
         self.assertEqual(self.mon.fps_ctl.max_w, 60)
+
+    # --- имя игры ---------------------------------------------------------
+    def test_game_name_comes_from_steam_library(self):
+        home = self.tmp / 'home'
+        steamapps = home / '.local/share/Steam/steamapps'
+        steamapps.mkdir(parents=True)
+        (steamapps / 'appmanifest_1088710.acf').write_text(
+            '"AppState"\n{\n\t"name"\t\t"Yakuza 3 Remastered"\n}\n')
+        with mock.patch.dict(os.environ, {'DECKY_USER_HOME': str(home)}), \
+                mock.patch('backend.monitor.detect_game', return_value='steam:1088710'):
+            self.mon._game_checked = -1e9
+            self.mon._update_game()
+        self.assertEqual(self.mon.game, 'steam:1088710')
+        self.assertEqual(self.mon.game_name, 'Yakuza 3 Remastered')
 
     # --- смена режима экрана ---------------------------------------------
     def test_display_switch_jumps_to_saved_level(self):
