@@ -272,24 +272,36 @@ class TDPMonitor:
         if not values:
             self.settings_source = 'global'
             return False
+        applied = {}
         if 'target_fps' in values:
             self.target_fps = max(1, min(120, int(values['target_fps'])))
+            applied['target_fps'] = self.target_fps
         if 'min_tdp' in values:
             self.min_tdp = self._clamp_w(values['min_tdp'])
+            applied['min_tdp'] = self.min_tdp
         if 'max_tdp' in values:
             self.max_tdp = self._clamp_w(values['max_tdp'])
-        if self.min_tdp > self.max_tdp:
-            self.min_tdp, self.max_tdp = self.max_tdp, self.min_tdp
+            applied['max_tdp'] = self.max_tdp
+        if 'min_tdp' in applied or 'max_tdp' in applied:
+            if self.min_tdp > self.max_tdp:
+                self.min_tdp, self.max_tdp = self.max_tdp, self.min_tdp
+            applied['min_tdp'], applied['max_tdp'] = self.min_tdp, self.max_tdp
+        if 'initial_tdp' in values:
+            applied['initial_tdp'] = self._clamp_w(values['initial_tdp'])
+        if 'load_boost_threshold' in values:
+            applied['load_boost_threshold'] = max(90.0, min(100.0, float(values['load_boost_threshold'])))
+        if 'load_boost_enabled' in values:
+            applied['load_boost_enabled'] = bool(values['load_boost_enabled'])
         self._sync_bounds()
-        for key in SETTING_KEYS:
-            if key not in values:
-                continue
+        # В конфиг пишем уже проверенные значения: панель и следующий запуск должны
+        # видеть те же цифры, что и контроллер, а не то, что лежало в файле.
+        for key, value in applied.items():
             try:
-                self.cfg.set_internal(key, values[key])
+                self.cfg.set_internal(key, value)
             except Exception as e:  # noqa: BLE001 - сохранение не должно ломать управление
                 logger.debug('game settings: cannot store %s: %s', key, e)
         self.settings_source = 'game'
-        logger.info('AutoTDP: settings of %s applied: %s', self.game, values)
+        logger.info('AutoTDP: settings of %s applied: %s', self.game, applied)
         return True
 
     def remember_settings(self, values) -> bool:

@@ -215,6 +215,10 @@ class MonitorTest(TempSettings, unittest.TestCase):
         self.assertEqual(self.mon.max_tdp, 70.0)
         self.assertLessEqual(self.mon.min_tdp, self.mon.max_tdp)
         self.assertEqual(self.mon.target_fps, 120)
+        # В конфиг попадают уже проверенные значения, а не 200 и 500 из файла.
+        self.assertEqual(self.cfg.get_value('max_tdp'), 70.0)
+        self.assertEqual(self.cfg.get_value('target_fps'), 120)
+        self.assertLessEqual(self.cfg.get_value('min_tdp'), 70.0)
 
     # --- имя игры ---------------------------------------------------------
     def test_game_name_comes_from_steam_library(self):
