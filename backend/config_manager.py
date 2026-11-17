@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from .version import version as build_version
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,7 +27,7 @@ class ConfigManager:
     CONFIG_FILENAME = "config.json"
 
     DEFAULT_CONFIG: Dict[str, Any] = {
-        "version": "3.8.0",
+        "version": build_version(),
         "config_version": "3.0.0",
         "plugin_enabled": True,
         "enabled": False,
@@ -229,7 +231,7 @@ class ConfigManager:
         "load_boost_threshold": (float, 90.0, 100.0),
         "mangohud_display": (bool, None, None),
         "language": (str, None, None),
-        "check_interval_sec": (float, 0.5, 10.0),
+        "check_interval_sec": (float, 0.5, 5.0),
         "fan_control.enabled": (bool, None, None),
     }
     def _check_value(self, key: str, value: Any) -> None:

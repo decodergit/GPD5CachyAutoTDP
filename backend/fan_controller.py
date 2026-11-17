@@ -72,6 +72,7 @@ class FanController:
         self.interval = self.POLL_SEC
         # Состояние сглаживания
         self._last_temp: Optional[float] = None     # температура последнего расчёта по кривой
+        self._last_base: Optional[float] = None     # скважность по кривой в этой точке (без поправок)
         self._target_pct: Optional[float] = None    # целевая скважность после всех поправок
         self._applied_pct: Optional[float] = None   # фактически записанная скважность
         self._last_write_t = 0.0
@@ -197,11 +198,16 @@ class FanController:
             return None
         boost = self._tdp_boost_now(now)
         # Гистерезис: пересчитываем по кривой только при заметном уходе температуры.
-        if self._last_temp is not None and boost <= 0 and abs(t - self._last_temp) < self.HYSTERESIS_C:
-            base = self._target_pct if self._target_pct is not None else self.calc(t)
+        # Опора — значение по кривой, а не выданная цель: иначе опережение по TDP,
+        # добавленное в прошлом цикле, застревало бы в цели после его окончания.
+        if (self._last_temp is not None and boost <= 0
+                and abs(t - self._last_temp) < self.HYSTERESIS_C
+                and self._last_base is not None):
+            base = self._last_base
         else:
             self._last_temp = t
             base = self.calc(t)
+            self._last_base = base
         return max(self.MIN_PCT, min(100.0, base + boost))
 
     def smooth(self, target: float, now: Optional[float] = None) -> float:
@@ -245,6 +251,7 @@ class FanController:
         self.safety_active = False
         self.enabled = True
         self._last_temp = None
+        self._last_base = None
         self._applied_pct = None
         self.start_background()
         return True
@@ -260,6 +267,7 @@ class FanController:
         self._applied_pct = None
         self._target_pct = None
         self._last_temp = None
+        self._last_base = None
         return True
 
     def set_manual(self, pct: float) -> bool:
@@ -271,6 +279,7 @@ class FanController:
         self.mode = 'manual'
         self._target_pct = None
         self._last_temp = None
+        self._last_base = None
         self._mode(True)
         ok = self._apply_manual(time.monotonic(), force=True)
         self.start_background()
@@ -345,6 +354,7 @@ class FanController:
             raise FanControllerException(msg)
         self.curve = {int(k): int(v) for k, v in c.items()}
         self._last_temp = None
+        self._last_base = None
         return True
 
     def get_current_curve(self):
@@ -353,6 +363,7 @@ class FanController:
     def reset_curve(self):
         self.curve = self.DEFAULT_CURVE.copy()
         self._last_temp = None
+        self._last_base = None
         return True
 
     def get_stats(self):

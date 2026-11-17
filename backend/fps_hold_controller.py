@@ -163,6 +163,23 @@ class FpsHoldController:
             return
         self._fps.append((now, float(fps)))
 
+    def note_tdp_change(self, now: float, cur_w: float, fps: Optional[float]) -> None:
+        """TDP изменила другая ветка (буст по нагрузке): окна сравнения начинаются заново.
+
+        Замеры плато и проба поиска относятся к прежнему уровню. Если их не сбросить,
+        первая проверка после буста припишет прирост кадров от буста обычному шагу
+        или объявит плато по уровню, на который контроллер не соглашался.
+        """
+        self._changed_t = now
+        self._last_cur = float(cur_w)
+        self._last_decide_t = now
+        self._probe = None if fps is None else (now, float(cur_w), float(fps))
+        if self._search_probe is not None:
+            # Пробу не оцениваем: уровень ей выставили не мы. Границы поиска остаются,
+            # следующее решение заново возьмёт текущий TDP за good_w или bad_w.
+            self._search_probe = None
+            self._resume_t = -1e9
+
     def _mean(self, since: float, until: float) -> Tuple[Optional[float], int]:
         vals = [f for t, f in list(self._fps) if since <= t <= until]
         return (sum(vals) / len(vals), len(vals)) if vals else (None, 0)
@@ -283,8 +300,10 @@ class FpsHoldController:
             return self._ceiling[0]
         return None
 
-    def _check_plateau(self, now: float, cur_w: float) -> None:
+    def _check_plateau(self, now: float, cur_w: float) -> Optional[float]:
         """Проверяет, дал ли подъём TDP соразмерный прирост FPS.
+
+        Возвращает уровень, который только что стал потолком плато, иначе None.
 
         Требуемый прирост зависит от размера подъёма: шаг на 12 Вт должен дать больше
         кадров, чем шаг на 2 Вт, иначе «плато» не отличить от нормального отклика.
@@ -295,18 +314,18 @@ class FpsHoldController:
         подъёмом и проверкой проходит один замер, и решение принимается по шуму.
         """
         if self._probe is None:
-            return
+            return None
         t0, from_w, fps_before = self._probe
         if now - t0 < self.plateau_sec:
-            return
+            return None
         fps_after, n_after = self._mean(t0 + self.settle_sec, now)
         if fps_after is None or n_after < 2:
             # Мало замеров после подъёма — ждём ещё.
             if now - t0 < self.plateau_sec * 3:
-                return
+                return None
         self._probe = None
         if fps_after is None or fps_before is None:
-            return
+            return None
         raised = max(1.0, cur_w - from_w)
         required = self.plateau_gain + self.min_gain_per_w * raised
         gain = fps_after - fps_before
@@ -322,10 +341,15 @@ class FpsHoldController:
                 self._ceiling = (cur_w, now + self.plateau_hold_sec)
                 self._learned_ceiling = cur_w
                 self._fail_streak = 0
-        else:
-            self._fail_streak = 0
-            self.reason = (f"плато: {from_w:g}->{cur_w:g} W дали {gain:+.1f} fps "
-                           f"(нужно {required:.1f}), потолок {cur_w:g} W")
+                self.reason = (f"плато: {from_w:g}->{cur_w:g} W дали {gain:+.1f} fps "
+                               f"(нужно {required:.1f}), потолок {cur_w:g} W")
+                return cur_w
+            return None
+        # Прирост соразмерный (или цель достигнута) — это не плато.
+        self._fail_streak = 0
+        self.reason = (f"подъём {from_w:g}->{cur_w:g} W дал {gain:+.1f} fps "
+                       f"(нужно {required:.1f}): не плато")
+        return None
 
     def _raise_step(self, deficit: float, goal: float, cur_w_for_step: float = 0.0) -> float:
         """Шаг подъёма TDP при дефиците кадров.
@@ -420,9 +444,12 @@ class FpsHoldController:
         return back
 
     # --- решение ---------------------------------------------------------
-    def decide(self, now: float, cur_w: float, goal: float,
-               ceiling: Optional[float] = None) -> float:
-        """Новое значение TDP (может совпадать с cur_w)."""
+    def decide(self, now: float, cur_w: float, goal: float) -> float:
+        """Новое значение TDP (может совпадать с cur_w).
+
+        Потолок плато контроллер ведёт сам (ceiling_now); второй источник потолка
+        раньше принимался параметром, но монитор его никогда не передавал.
+        """
         self._goal_now = float(goal)
         slow = self.smoothed(now)
         if slow is None:
@@ -460,10 +487,8 @@ class FpsHoldController:
             new = self._evaluate_search_probe(now, goal, cur_w)
             return cur_w if new is None else max(self.min_w, min(self.max_w, new))
 
-        self._check_plateau(now, cur_w)
+        plateau = self._check_plateau(now, cur_w)
         ceil = self.ceiling_now(now)
-        if ceiling is not None:
-            ceil = ceiling if ceil is None else min(ceil, ceiling)
 
         dev = fps - goal
 
@@ -521,10 +546,9 @@ class FpsHoldController:
             new = min(self.max_w, target)
             if new > cur_w:
                 self._last_raise = now
-                # Первый шаг серии: запоминаем базу. Дальнейшие шаги внутри окна
+                # Первый шаг серии запоминает базу окна. Дальнейшие шаги внутри окна
                 # проверки не сбрасывают пробу, но и не позволяют набрать больше
-                # raise_probe_frac за шаг.
-                self._probe_cur_w = new
+                # raise_probe_frac за шаг (это считает _raise_step).
                 if self._probe is None:
                     # Среднее ДО подъёма относится к прежнему TDP — это честная база для
                     # сравнения. Значение берём за окно smooth_sec, чтобы шум не решал.
@@ -563,5 +587,8 @@ class FpsHoldController:
             return nxt
 
         self._surplus_since = None
-        self.reason = f"в коридоре ({dev:+.1f} fps)"
+        if plateau is None:
+            self.reason = f"в коридоре ({dev:+.1f} fps)"
+        else:
+            self.reason = f"потолок плато {plateau:g} W ({dev:+.1f} fps)"
         return cur_w

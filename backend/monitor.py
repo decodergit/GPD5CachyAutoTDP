@@ -31,6 +31,8 @@ EFFECTIVE_OFFSET = 2
 LOAD_BOOST_STEP_W = 5.0
 LOAD_BOOST_INTERVAL_SEC = 1.5
 GAME_DETECT_SEC = 10.0
+# Тот же предел периода опроса, что у ползунка в интерфейсе и в README.
+MAX_INTERVAL_SEC = 5.0
 
 
 class TDPMonitor:
@@ -45,6 +47,9 @@ class TDPMonitor:
         self.fan = fan
         self.fps = FPSReader()
         self._lock = threading.Lock()
+        # Запись TDP из цикла и сброс TDP в stop() сериализованы: иначе сброс на стартовый
+        # уровень мог быть перебит шагом цикла, который уже висел внутри ryzenadj.
+        self._write_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
         self._running = False
@@ -83,6 +88,7 @@ class TDPMonitor:
             raise TDPMonitorException('No real TDP backend available')
         if min_tdp > max_tdp or target_fps < 1:
             raise TDPMonitorException('Invalid monitor parameters')
+        self._stop.clear()
         with self._lock:
             if self._running:
                 return False
@@ -104,7 +110,8 @@ class TDPMonitor:
                     cur = initial_tdp if initial_tdp is not None else self.cfg.get_value('initial_tdp', 35)
             cur = max(self.min_tdp, min(self.max_tdp, float(cur)))
             try:
-                self.tdp.set_tdp(cur)
+                with self._write_lock:
+                    self.tdp.set_tdp(cur)
             except Exception as e:
                 self.state = self.STATE_ERROR
                 self._stats['last_error'] = str(e)
@@ -114,7 +121,6 @@ class TDPMonitor:
             self.cfg.set_internal('last_tdp', cur)
             self._running = True
             self.state = self.STATE_WAITING
-        self._stop.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True, name='AutoTDP')
         self._thread.start()
         return True
@@ -123,19 +129,26 @@ class TDPMonitor:
         with self._lock:
             self._running = False
         self._stop.set()
+        # Ждём поток столько, сколько длится худший шаг: опрос плюс вызов ryzenadj (4 с).
+        # Раньше join(3) сдавался раньше и сброс TDP перебивался записью из цикла.
         if self._thread and self._thread.is_alive():
-            self._thread.join(3)
+            self._thread.join(self._join_timeout())
+            if self._thread.is_alive():
+                logger.warning('AutoTDP: control thread is still finishing a step')
         reset_error = None
-        if reset_to_initial:
-            try:
-                initial = float(self.cfg.get_value('initial_tdp', 35))
-                initial = max(self.tdp.min_w, min(self.tdp.max_w, initial))
-                self.tdp.set_tdp(initial)
-                self.last_tdp = initial
-                self.cfg.set_internal('last_tdp', initial)
-            except Exception as e:
-                reset_error = str(e)
-                logger.error('Failed to restore initial TDP: %s', e, exc_info=True)
+        with self._write_lock:
+            # _apply проверяет _stop под этой же блокировкой, поэтому после сброса
+            # цикл уже ничего не запишет.
+            if reset_to_initial:
+                try:
+                    initial = float(self.cfg.get_value('initial_tdp', 35))
+                    initial = max(self.tdp.min_w, min(self.tdp.max_w, initial))
+                    self.tdp.set_tdp(initial)
+                    self.last_tdp = initial
+                    self.cfg.set_internal('last_tdp', initial)
+                except Exception as e:
+                    reset_error = str(e)
+                    logger.error('Failed to restore initial TDP: %s', e, exc_info=True)
         with self._lock:
             self.state = self.STATE_STOPPED
             self._waiting_since = None
@@ -146,6 +159,14 @@ class TDPMonitor:
         if reset_error:
             raise TDPMonitorException(reset_error)
         return True
+
+    def _join_timeout(self):
+        try:
+            interval = float(self.cfg.get_value('check_interval_sec', 1))
+        except (TypeError, ValueError):
+            interval = 1.0
+        # Шаг цикла: ожидание опроса плюс запись TDP (у ryzenadj таймаут 4 с) и запас.
+        return max(6.0, interval + 7.0)
 
     def set_parameters(self, min_tdp=None, max_tdp=None, target_fps=None):
         with self._lock:
@@ -171,9 +192,15 @@ class TDPMonitor:
             interval = float(self.cfg.get_value('check_interval_sec', 1))
         except (TypeError, ValueError):
             interval = 1.0
-        interval = max(0.5, min(10.0, interval))
+        interval = max(0.5, min(MAX_INTERVAL_SEC, interval))
         self.fps_ctl.raise_interval_sec = max(0.5, interval)
         self.fps_ctl.plateau_sec = max(3.0, interval * 3.0)
+
+    def refresh_bounds(self):
+        """Пересчитать границы контроллера после смены периода опроса (RPC set_check_interval)."""
+        with self._lock:
+            self._sync_bounds()
+        return True
 
     # ------------------------------------------------------------------
     # Игра и её статистика
@@ -227,22 +254,25 @@ class TDPMonitor:
     # ------------------------------------------------------------------
     def _apply(self, new: float, load_boost: bool = False) -> bool:
         """Единственная точка записи TDP в цикле. Возвращает True, если значение реально изменилось."""
-        cur = self.last_tdp if self.last_tdp is not None else new
-        new = max(self.min_tdp, min(self.max_tdp, float(new)))
-        if abs(new - cur) < 0.5:
-            return False
-        self.tdp.set_tdp(new)
-        # Опережение вентилятора: температура растёт с задержкой, раскручиваем заранее.
-        if self.fan is not None and hasattr(self.fan, 'note_tdp_change'):
-            try:
-                self.fan.note_tdp_change(cur, new)
-            except Exception as e:
-                logger.debug('fan feed-forward failed: %s', e)
-        self.last_tdp = new
-        self._stats['adjustments_made'] += 1
-        if load_boost:
-            self._stats['load_boosts_made'] += 1
-        return True
+        with self._write_lock:
+            if self._stop.is_set():
+                return False
+            cur = self.last_tdp if self.last_tdp is not None else new
+            new = max(self.min_tdp, min(self.max_tdp, float(new)))
+            if abs(new - cur) < 0.5:
+                return False
+            self.tdp.set_tdp(new)
+            # Опережение вентилятора: температура растёт с задержкой, раскручиваем заранее.
+            if self.fan is not None and hasattr(self.fan, 'note_tdp_change'):
+                try:
+                    self.fan.note_tdp_change(cur, new)
+                except Exception as e:
+                    logger.debug('fan feed-forward failed: %s', e)
+            self.last_tdp = new
+            self._stats['adjustments_made'] += 1
+            if load_boost:
+                self._stats['load_boosts_made'] += 1
+            return True
 
     # ------------------------------------------------------------------
     # Основной цикл
@@ -277,6 +307,10 @@ class TDPMonitor:
                     effective = float(self.target_fps) + EFFECTIVE_OFFSET
                     high_cpu = cpu is not None and cpu > threshold
                     high_gpu = gpu is not None and gpu > threshold
+                    # Замер отдаётся контроллеру всегда, в том числе во время буста: иначе
+                    # его окна средних пустеют, и первое решение после буста считается
+                    # по устаревшим кадрам (на буст TDP меняет не контроллер).
+                    self.fps_ctl.observe(now, fps)
                     # CPU load boost не зависит от FPS (компиляция шейдеров).
                     # GPU load boost — только при дефиците FPS, иначе жёсткий кап FPS поднимет TDP до максимума.
                     load_boost = boost_enabled and (high_cpu or (high_gpu and fps < effective))
@@ -290,11 +324,13 @@ class TDPMonitor:
                         if now - last_boost >= LOAD_BOOST_INTERVAL_SEC and target > cur + 0.5:
                             if self._apply(target, load_boost=True):
                                 last_boost = now
+                                # Уровень выставил буст: окна плато и проба поиска
+                                # начинаются от него, а не от прежнего шага.
+                                self.fps_ctl.note_tdp_change(now, float(self.last_tdp), fps)
                         self.tdp_hold_level = ceil
                         self.tdp_decision = 'load boost' if target > cur + 0.5 else 'load boost: потолок плато'
                         self.phase = 'boost'
                     else:
-                        self.fps_ctl.observe(now, fps)
                         new_w = self.fps_ctl.decide(now, cur, effective)
                         self.tdp_decision = self.fps_ctl.reason
                         if abs(new_w - cur) >= 0.5:

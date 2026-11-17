@@ -51,10 +51,11 @@ def _vendor_ryzenadj():
 _vendor_ryzenadj()
 from backend.config_manager import ConfigManager, ConfigException
 from backend.tdp_controller import TDPController, TDPControllerException
-from backend.monitor import TDPMonitor, TDPMonitorException
+from backend.monitor import TDPMonitor, TDPMonitorException, MAX_INTERVAL_SEC
 from backend.cpu_online import restore_all_cpus
 from backend.fan_controller import FanController, FanControllerException
 from backend.mangohud_controller import MangoHudController
+from backend.version import version as build_version
 from backend import gui_lock
 try:
  from backend.epp_controller import EPPController, EPPNotAvailableException
@@ -347,7 +348,7 @@ class Plugin:
   def _stats():
    r={'tdp':S.tdp.stats() if S.tdp else {'backend':'none'},
       'fan':S.fan.get_stats() if S.fan else {'available':False},
-      'epp_ok':S.epp is not None,'build':'3.8.0','init_errors':list(S.init_errors),
+      'epp_ok':S.epp is not None,'build':build_version(),'init_errors':list(S.init_errors),
       'plugin_enabled':_master_enabled(),'active':S.active,'gui_pid':S.suspended_for}
    if S.epp: r.update(S.epp.get_current_stats())
    r['monitor']=S.monitor.get_stats() if S.monitor else {'state':'stopped'}
@@ -384,13 +385,13 @@ class Plugin:
 
  @_safe(False, 'set_check_interval')
  async def set_check_interval(self,seconds):
-  """Меняет период опроса на лету. Допустимо 0.5–10 с; границы проверяет схема конфига."""
-  v=max(0.5,min(10.0,float(seconds)))
+  """Меняет период опроса на лету. Допустимо 0.5–5 с: те же границы, что у ползунка в интерфейсе."""
+  v=max(0.5,min(MAX_INTERVAL_SEC,float(seconds)))
   if S.cfg:
    await asyncio.to_thread(S.cfg.set_value,'check_interval_sec',v)
   if S.monitor:
    # Контроллер подстраивает интервал подъёма и окно плато под новый период.
-   await asyncio.to_thread(S.monitor._sync_bounds)
+   await asyncio.to_thread(S.monitor.refresh_bounds)
   return True
 
  @_safe(False, 'set_tdp')

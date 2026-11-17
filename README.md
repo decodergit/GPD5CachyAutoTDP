@@ -112,6 +112,16 @@ npm run build   # dist/index.js
 
 The backend is plain Python and needs no build step.
 
+## Tests
+
+The backend has a test suite that needs no hardware: the TDP backend, fan controller, sensors and the Steam library are replaced by temporary directories and stubs.
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+It covers the FPS controller (raise, dead band, plateau, minimum search, recall), the control loop on stubs (load boost, stopping, poll interval, display-mode switch), the fan controller on a fake hwmon, the configuration manager (defaults, migrations, RPC schema, corrupt file) and game/display detection.
+
 ## On-device checks
 
 The `tools/` directory has two scripts: `collect_metrics.py` records TDP, FPS, temperature and fan speed to a CSV while you play, and `analyze_metrics.py` reports how fast the TDP falls, how often it changes, and whether lowering the TDP causes FPS drops. Both only read the system. See `tools/README.md`.
