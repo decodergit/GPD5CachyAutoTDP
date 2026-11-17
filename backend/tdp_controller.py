@@ -21,7 +21,7 @@ class TDPController:
       2. ryzenadj shipped with the plugin (bin/ryzenadj), then PowerControl's copy.
       3. A system ryzenadj, if one is already installed.
 
-    We never map EPP to TDP: EPP is a separate optional control.
+    TDP is never derived from EPP: only the power limits are written here.
     """
     DPTC = Path('/sys/class/firmware-attributes/amd_dptc/attributes')
     ALT_DPTC = Path('/sys/class/firmware-attributes/amd-dptc/attributes')

@@ -43,25 +43,6 @@ class ConfigManager:
         "enable_auto_adjust": True,
         "check_interval_sec": 1,
         "hysteresis_threshold": 5,
-        "current_profile": "balanced",
-        "profiles": {
-            "balanced": {
-                "epp": 150,
-                "description": "Balanced performance and power",
-            },
-            "performance": {
-                "epp": 50,
-                "description": "High performance, higher power draw",
-            },
-            "power_saver": {
-                "epp": 240,
-                "description": "Maximum power saving",
-            },
-            "gaming": {
-                "epp": 80,
-                "description": "Optimized for gaming",
-            },
-        },
         "fan_control": {
             "enabled": True,
             "mode": "curve",          # firmware | curve | manual (3.8.0)
@@ -127,7 +108,7 @@ class ConfigManager:
                 merged.update(loaded)
                 # TDP step was removed in AutoTDP 1.0.0; old configs are migrated silently.
                 merged.pop("tdp_step", None)
-                # Migrate the old EPP-only configuration. Never interpret EPP as a TDP value.
+                # Старые конфиги (1.x) знали только EPP и не знали границ TDP.
                 if "min_tdp" not in loaded:
                     merged["min_tdp"] = 15
                 if "max_tdp" not in loaded:
@@ -266,7 +247,7 @@ class ConfigManager:
 
     def set_internal(self, key: str, value: Any) -> bool:
         """Запись без проверки схемы: только для служебных ключей самого плагина
-        (last_tdp, current_profile, поля профиля). Не вызывается из RPC."""
+        (last_tdp, fan_control.mode, поля per-game настроек). Не вызывается из RPC."""
         with self._lock:
             if self._config is None:
                 self.load_config()
@@ -287,37 +268,6 @@ class ConfigManager:
         return self.save_config()
 
     # ------------------------------------------------------------------
-
-    def get_profile(self, name: str) -> Optional[Dict[str, Any]]:
-        return self.get_value("profiles", {}).get(name)
-
-    def save_profile(self, name: str, data: Dict[str, Any]) -> bool:
-        if self._config is None:
-            self.load_config()
-        self._config.setdefault("profiles", {})[name] = data
-        return self.save_config()
-
-    def delete_profile(self, name: str) -> bool:
-        if self._config is None:
-            self.load_config()
-        profiles = self._config.get("profiles", {})
-        if name in profiles:
-            del profiles[name]
-            return self.save_config()
-        return False
-
-    def get_all_profiles(self) -> Dict[str, Any]:
-        return self.get_value("profiles", {})
-
-    def load_profile(self, name: str) -> bool:
-        profile = self.get_profile(name)
-        if profile is None:
-            raise ConfigException(f"Profile not found: {name}")
-        for key in ("min_tdp", "max_tdp", "target_fps"):
-            if key in profile:
-                self.set_internal(key, profile[key])
-        self.set_internal("current_profile", name)
-        return True
 
     SUPPORTED_LANGUAGES = ("auto", "en", "ru")
     FAN_MODES = ("firmware", "curve", "manual")

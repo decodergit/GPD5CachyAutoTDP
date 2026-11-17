@@ -57,9 +57,6 @@ from backend.fan_controller import FanController, FanControllerException
 from backend.mangohud_controller import MangoHudController
 from backend.version import version as build_version
 from backend import gui_lock
-try:
- from backend.epp_controller import EPPController, EPPNotAvailableException
-except Exception: EPPController=None
 
 # ---------------------------------------------------------------------------
 # Состояние плагина хранится в модульном объекте, а не в self.
@@ -69,7 +66,7 @@ except Exception: EPPController=None
 # ---------------------------------------------------------------------------
 class _State: pass
 S=_State()
-S.cfg=None; S.tdp=None; S.fan=None; S.mangohud=None; S.epp=None
+S.cfg=None; S.tdp=None; S.fan=None; S.mangohud=None
 S.monitor=None; S.watchdog_task=None; S.init_errors=[]
 # Полное отключение (3.3.0): плагин активен, только если включён общий переключатель
 # plugin_enabled И окно tdp_gui.py не держит блокировку. Неактивный плагин не пишет
@@ -105,7 +102,7 @@ async def _stop_runtime():
  if old_fan:
   try: old_fan.disable()
   except Exception: logger.exception("AutoTDP: fan cleanup failed during restart")
- for attr in ('monitor','fan','tdp','mangohud','epp','cfg'):
+ for attr in ('monitor','fan','tdp','mangohud','cfg'):
   setattr(S, attr, None)
  S.active=False
 
@@ -137,11 +134,6 @@ async def _initialize():
   restore_all_cpus()
  except Exception as e:
   logger.exception("AutoTDP: restoring CPUs failed: %s", e)
- S.epp=None
- if EPPController:
-  try: S.epp=EPPController()
-  except Exception as e: logger.info('EPP unavailable: %s', e)
- logger.info("AutoTDP: EPP stage complete")
  try:
   S.monitor=TDPMonitor(S.tdp,S.cfg,S.fan); logger.info("AutoTDP: monitor ready")
  except Exception as e:
@@ -348,9 +340,8 @@ class Plugin:
   def _stats():
    r={'tdp':S.tdp.stats() if S.tdp else {'backend':'none'},
       'fan':S.fan.get_stats() if S.fan else {'available':False},
-      'epp_ok':S.epp is not None,'build':build_version(),'init_errors':list(S.init_errors),
+      'build':build_version(),'init_errors':list(S.init_errors),
       'plugin_enabled':_master_enabled(),'active':S.active,'gui_pid':S.suspended_for}
-   if S.epp: r.update(S.epp.get_current_stats())
    r['monitor']=S.monitor.get_stats() if S.monitor else {'state':'stopped'}
    return r
   return await asyncio.to_thread(_stats)
@@ -479,43 +470,3 @@ class Plugin:
    await asyncio.to_thread(S.cfg.set_value,'fan_control.enabled',False)
    await asyncio.to_thread(S.cfg.set_internal,'fan_control.mode','firmware')
   return ok
-
- # ---- профили ---------------------------------------------------------
- @_safe(dict, 'get_profiles')
- async def get_profiles(self):
-  return S.cfg.get_all_profiles() if S.cfg else {}
-
- @_safe(False, 'load_profile')
- async def load_profile(self,name):
-  p=S.cfg.get_profile(name)
-  if not p: return False
-  for k in ('min_tdp','max_tdp','target_fps'):
-   if k in p: S.cfg.set_internal(k,p[k])
-  S.cfg.set_internal('current_profile',name); return True
-
- @_safe(False, 'save_profile')
- async def save_profile(self,name,tdp_min,tdp_max,target_fps,description=''):
-  return S.cfg.save_profile(name,{'min_tdp':tdp_min,'max_tdp':tdp_max,'target_fps':target_fps,'description':description})
-
- @_safe(False, 'delete_profile')
- async def delete_profile(self,name):
-  return S.cfg.delete_profile(name)
-
- # ---- EPP / платформа -------------------------------------------------
- @_safe(False, 'set_epp')
- async def set_epp(self,value):
-  if not S.epp: return False
-  try: return S.epp.write_epp(int(value))
-  except Exception: return False
-
- @_safe(-1, 'read_epp')
- async def read_epp(self):
-  if not S.epp: return -1
-  try: return S.epp.read_epp(0)
-  except Exception: return -1
-
- @_safe(False, 'set_platform_profile')
- async def set_platform_profile(self,profile):
-  if not S.epp: return False
-  try: return S.epp.write_platform_profile(profile)
-  except Exception: return False

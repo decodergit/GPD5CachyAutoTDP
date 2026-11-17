@@ -19,7 +19,6 @@ main.py, plugin.json, package.json, dist/index.js, backend/*.py, bin/ryzenadj с
 
 import argparse
 import json
-import re
 import subprocess
 import sys
 import zipfile
@@ -38,8 +37,6 @@ TOP_FILES = [
     'assets/icon.svg',
 ]
 EXECUTABLES = {'bin/ryzenadj'}
-# Модули удалённых функций (2.3.0 и раньше): нигде не импортируются.
-BACKEND_SKIP = {'core_evacuation.py', 'cpu_topology.py', 'fps_tdp_model.py'}
 
 
 def fail(msg):
@@ -52,10 +49,8 @@ def read_version():
     package_v = json.loads((ROOT / 'package.json').read_text())['version']
     if plugin_v != package_v:
         fail(f'версии расходятся: plugin.json {plugin_v}, package.json {package_v}')
-    m = re.search(r"'build':'([^']+)'", (ROOT / 'main.py').read_text(encoding='utf-8'))
-    if not m or m.group(1) != plugin_v:
-        fail(f"строка сборки в main.py ({m.group(1) if m else 'не найдена'}) "
-             f'не совпадает с plugin.json {plugin_v}')
+    # Номер сборки живёт только в plugin.json: backend/version.py читает его при
+    # запуске, поэтому третьей копии в main.py больше нет.
     return plugin_v
 
 
@@ -73,8 +68,7 @@ def collect_files():
             fail(f'нет файла {rel}')
         files.append(rel)
     for path in sorted((ROOT / 'backend').glob('*.py')):
-        if path.name not in BACKEND_SKIP:
-            files.append(f'backend/{path.name}')
+        files.append(f'backend/{path.name}')
     return files
 
 

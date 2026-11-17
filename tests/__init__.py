@@ -8,8 +8,12 @@
 временными каталогами и заглушками.
 """
 
+import logging
 import sys
 from pathlib import Path
+
+# Логи бэкенда в тестах не нужны: предупреждения всё равно ловятся assert'ами.
+logging.disable(logging.CRITICAL)
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
