@@ -1,3 +1,17 @@
+## 3.9.0
+
+- **The game's name and icon are shown in the panel.** The name now also comes from `shortcuts.vdf`, so a shortcut added to Steam gets its real name instead of "game not detected". The icon is read from the Steam icon cache (`appcache/librarycache/<id>/`, where the icon is the small hashed file and `header.jpg`/`library_hero.jpg` are covers), from a custom `grid/<id>_icon.png`, or from the icon path saved in the shortcut. It is read once per game and passed to the panel as a data URL, so the Steam UI needs no file access. New RPC `get_game_icon`.
+- **Per-game settings.** Target FPS, Minimum/Maximum TDP, Start TDP, the high-load boost switch and its threshold are stored per game in `game_stats.json` and applied when the game is detected: at plugin startup, when Auto TDP is switched on and when the running game changes. Moving a slider while a game runs stores the value for that game; a game without saved settings keeps the current values. The fan mode and curve, language, poll interval and MangoHud switch stay common. Diagnostics shows whether the settings are the game's own or common.
+- **Fixed:** during a high-load boost the FPS readings did not reach the FpsHoldController, so the first decision after a boost was made on frames that predated it (the minute chart was fine). The controller now sees every reading, and a boost step re-bases its plateau window instead of inheriting the previous one.
+- **Fixed:** stopping Auto TDP could be undone by the control loop. `stop()` gave up joining the thread after 3 s while a `ryzenadj` write can take 4 s, so the reset to Start TDP was overwritten by the last step. TDP writes and the reset now share a lock, `_apply` checks the stop flag, and the thread is waited for up to `max(6, poll interval + 7)` s.
+- **Fixed:** the "plateau … capped at W" message was assigned in the branch where no cap was set, and the decision always overwrote it, so a plateau never reached the interface. The plateau check now returns the cap it set and the decision reports it.
+- **Fixed:** the fan hysteresis relied on the displayed target, which includes the TDP feed-forward, so the feed-forward stayed folded into the target after its 8 s window. It now relies on the curve value.
+- **Poll interval** is 0.5–5 s everywhere: the backend used to accept up to 10 s while the slider and this README say 5 s.
+- **Build number** is read from `plugin.json` (`backend/version.py`); the copies in `main.py` and `config_manager.py` are gone, so they can no longer disagree.
+- **Removed unused code:** the EPP/platform-profile control and its RPCs (never called by the interface), the profile RPCs and their config keys, and the modules of the removed core control (`core_evacuation.py`, `cpu_topology.py`, `fps_tdp_model.py`, `mock.py`). Every file in `backend/` now goes into the archive.
+- **Tests:** `python3 -m unittest discover -s tests -t .` — the FPS controller, the control loop on TDP/FPS stubs, the fan controller on a fake hwmon, the config manager with its migrations and RPC schema, game/display detection, the Steam library and the RPC surface.
+- Build row shows 3.9.0.
+
 ## 3.8.0
 
 - **Fixed fan speed**, as in `tdp_gui.py`. The fan section now has a **Fan mode** selector: *Firmware*, *Curve* or *Fixed speed*. In fixed mode a slider sets 0–100 % (5 % steps); the value is applied once the slider stops moving.
