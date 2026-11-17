@@ -13,6 +13,7 @@ os.environ.setdefault('DECKY_PLUGIN_LOG_DIR', tempfile.mkdtemp(prefix='autotdp-l
 os.environ.setdefault('DECKY_PLUGIN_SETTINGS_DIR', tempfile.mkdtemp(prefix='autotdp-cfg-'))
 
 import main  # noqa: E402
+from backend.config_manager import ConfigManager  # noqa: E402
 from backend.version import version  # noqa: E402
 
 EXPECTED_RPC = {
@@ -95,6 +96,63 @@ class GameIconRpcTest(unittest.TestCase):
             result = asyncio.run(main.Plugin().get_game_icon())
             self.assertIsNone(result['data'])
             self.assertEqual(result['game'], game)
+
+
+class GameSettingsRpcTest(unittest.TestCase):
+    """RPC-слой передаёт изменения настроек TDP в монитор: они запоминаются по игре."""
+
+    def setUp(self):
+        self._cfg = main.S.cfg
+        self._monitor = main.S.monitor
+        self.cfg = ConfigManager(tempfile.mkdtemp(prefix='autotdp-cfg-'))
+        self.cfg.load_config()
+
+        class MonitorStub:
+            def __init__(self):
+                self.remembered = []
+                self.params = []
+
+            def remember_settings(self, values):
+                self.remembered.append(dict(values))
+                return True
+
+            def set_parameters(self, min_tdp=None, max_tdp=None, target_fps=None):
+                self.params.append((min_tdp, max_tdp, target_fps))
+                return True
+
+            def refresh_bounds(self):
+                return True
+
+        self.monitor = MonitorStub()
+        main.S.cfg = self.cfg
+        main.S.monitor = self.monitor
+
+    def tearDown(self):
+        main.S.cfg = self._cfg
+        main.S.monitor = self._monitor
+
+    def test_set_config_value_passes_tdp_settings_to_monitor(self):
+        self.assertTrue(asyncio.run(main.Plugin().set_config_value('target_fps', 50)))
+        self.assertEqual(self.monitor.remembered, [{'target_fps': 50}])
+        self.assertEqual(self.cfg.get_value('target_fps'), 50)
+
+    def test_other_keys_are_not_game_settings(self):
+        self.assertTrue(asyncio.run(main.Plugin().set_config_value('language', 'ru')))
+        self.assertEqual(self.monitor.remembered, [{'language': 'ru'}])
+        # Монитор сам отфильтрует не-настройки; проверяем, что ключа нет в SETTING_KEYS.
+        from backend.game_stats import SETTING_KEYS
+        self.assertNotIn('language', SETTING_KEYS)
+
+    def test_update_monitor_params_remembers_limits(self):
+        asyncio.run(main.Plugin().update_monitor_params(min_tdp=18, max_tdp=65, target_fps=45))
+        self.assertEqual(self.monitor.params, [(18, 65, 45)])
+        self.assertEqual(self.monitor.remembered,
+                         [{'min_tdp': 18.0, 'max_tdp': 65.0, 'target_fps': 45}])
+        self.assertEqual(self.cfg.get_value('max_tdp'), 65.0)
+
+    def test_rejected_value_is_not_remembered(self):
+        self.assertFalse(asyncio.run(main.Plugin().set_config_value('target_fps', 500)))
+        self.assertEqual(self.monitor.remembered, [])
 
 
 if __name__ == '__main__':

@@ -33,6 +33,7 @@ The project is provided as-is under the MIT License. Hardware-control operations
 - **Search status.** The interface shows whether the controller is still looking for the lowest TDP, the levels it already trusts, and how many tries it made.
 - **Game name and icon.** The detected game is shown under the summary with its name and icon taken from the Steam library, including non-Steam shortcuts.
 - **Initialization errors** are listed in the Status section, so a missing backend or fan controller is visible without reading the log.
+- **Per-game settings.** Target FPS, TDP limits, Start TDP and the high-load boost are remembered for each game and applied when it is detected.
 - **Saved settings.** Target FPS, limits, Start TDP, the enabled state, the last TDP setpoint, the fan curve and the language survive restarts.
 
 ## How it works
@@ -60,6 +61,12 @@ The TDP is always kept between the configured Minimum and Maximum. The Maximum n
 The running game is identified from the Steam launch process (`reaper SteamLaunch AppId=<id>`), so both Steam games and shortcuts added to Steam are recognised; anything else shares one `default` record. The name comes from `steamapps/appmanifest_<id>.acf`, or from `shortcuts.vdf` for a shortcut. The icon is the Steam icon cache file in `appcache/librarycache/<id>/` (or the old `<id>_icon.jpg` layout), a custom `grid/<id>_icon.png`, or the icon path saved in the shortcut. The file is read once per game and handed to the panel as a data URL, so the Steam UI needs no file access.
 
 Working TDP levels are kept per game **and** display mode: the same game needs different power on the built-in 2K screen and docked on a 2K or 4K monitor.
+
+### Per-game settings
+
+The Target FPS, the Minimum and Maximum TDP, the Start TDP and the high-load boost switch with its threshold are stored for each game. Move a slider while a game is running and the value is saved for that game only. When a game is detected — at plugin startup, when Auto TDP is switched on, and when the running game changes — its own values are applied and written to `config.json`, so the panel shows them. A game without saved settings keeps the current values and nothing is stored for it until a slider is touched.
+
+Settings that are not about this game stay common: fan mode and curve, language, poll interval and the MangoHud switch. Diagnostics shows whether the current settings are the game's own or common.
 
 ### CPU and GPU load boost
 

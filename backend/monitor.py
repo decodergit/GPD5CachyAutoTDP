@@ -17,7 +17,8 @@ from typing import Any
 from .tdp_controller import TDPController
 from .fps_reader import FPSReader
 from .fps_hold_controller import FpsHoldController
-from .game_stats import DEFAULT_GAME, GameStats, detect_display, detect_game, stats_key, steam_game_name
+from .game_stats import (DEFAULT_GAME, SETTING_KEYS, GameStats, detect_display, detect_game,
+                         stats_key, steam_game_name)
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,10 @@ class TDPMonitor:
         self.game_stats = GameStats(getattr(config_manager, 'settings_dir', None))
         self.game = None
         self.game_name = None
+        # Настройки текущей игры (3.9.0): подставляются при определении игры и
+        # сохраняются, когда пользователь меняет ползунок в этой игре.
+        self.game_settings = {}
+        self.settings_source = 'global'
         self.display = None          # режим экрана: handheld-1920x1080, external-3840x2160 ...
         self.stats_key = None        # игра@режим: ключ рабочих уровней
         self._game_checked = -1e9
@@ -225,12 +230,16 @@ class TDPMonitor:
         key = stats_key(game, display)
         if key == self.stats_key:
             return
-        if game != self.game:
+        game_changed = game != self.game
+        if game_changed:
             self.game_name = self.game_stats.name_for_game(game) or steam_game_name(game)
+            self.game_settings = self.game_stats.settings(game)
         self.game, self.display, self.stats_key = game, display, key
         # Потолки и границы прошлой игры или прошлого режима экрана здесь не действуют.
         self.fps_ctl.reset()
         self.fps_ctl.set_levels(self.game_stats.levels(key))
+        if game_changed:
+            self._apply_game_settings()
         logger.info('AutoTDP: game %s (%s), display %s, saved levels %s',
                     game, self.game_name, display, self.fps_ctl.levels())
         # Смена режима посреди игры (док <-> в руках): сразу ставим типичный уровень
@@ -248,6 +257,61 @@ class TDPMonitor:
     def _save_levels(self, levels):
         if self.stats_key:
             self.game_stats.put_levels(self.stats_key, levels, self.game_name)
+
+    def _clamp_w(self, value) -> float:
+        return max(float(self.tdp.min_w), min(float(self.tdp.max_w), float(value)))
+
+    def _apply_game_settings(self):
+        """Подставляет сохранённые настройки игры (3.9.0).
+
+        Вызывается при смене игры и при старте Auto TDP, до первых решений: у игры
+        может быть свой целевой FPS и свои границы TDP, и начинать с чужих нельзя.
+        Применённые значения пишутся в конфиг, чтобы панель показывала именно их.
+        """
+        values = dict(self.game_settings or {})
+        if not values:
+            self.settings_source = 'global'
+            return False
+        if 'target_fps' in values:
+            self.target_fps = max(1, min(120, int(values['target_fps'])))
+        if 'min_tdp' in values:
+            self.min_tdp = self._clamp_w(values['min_tdp'])
+        if 'max_tdp' in values:
+            self.max_tdp = self._clamp_w(values['max_tdp'])
+        if self.min_tdp > self.max_tdp:
+            self.min_tdp, self.max_tdp = self.max_tdp, self.min_tdp
+        self._sync_bounds()
+        for key in SETTING_KEYS:
+            if key not in values:
+                continue
+            try:
+                self.cfg.set_internal(key, values[key])
+            except Exception as e:  # noqa: BLE001 - сохранение не должно ломать управление
+                logger.debug('game settings: cannot store %s: %s', key, e)
+        self.settings_source = 'game'
+        logger.info('AutoTDP: settings of %s applied: %s', self.game, values)
+        return True
+
+    def remember_settings(self, values) -> bool:
+        """Запоминает настройки для текущей игры (пользователь подвинул ползунок).
+
+        Без определённой игры (default) ничего не сохраняется: общие значения живут
+        в config.json, и запись на каждое изменение там уже есть.
+        """
+        game = self.game
+        if not game or game == DEFAULT_GAME or not self._running:
+            # Без работающего цикла игра не определяется: записали бы настройки
+            # игры, которая уже закрыта.
+            return False
+        clean = {k: v for k, v in (values or {}).items() if k in SETTING_KEYS}
+        if not clean:
+            return False
+        merged = dict(self.game_settings or {})
+        merged.update(clean)
+        self.game_settings = merged
+        self.game_stats.put_settings(game, merged, self.game_name)
+        self.settings_source = 'game'
+        return True
 
     # ------------------------------------------------------------------
     # Установка TDP
@@ -394,6 +458,8 @@ class TDPMonitor:
                 'phase': self.phase if self._running else 'off',
                 'history': self.history_last(),
                 'game_levels': self.fps_ctl.levels(),
+                'settings_source': self.settings_source,
+                'game_settings': dict(self.game_settings or {}),
                 'recall_level': self.fps_ctl.recall_level(float(self.last_tdp)) if self.last_tdp is not None else None,
                 **self._stats,
                 'fps_source': self.fps.path and str(self.fps.path),

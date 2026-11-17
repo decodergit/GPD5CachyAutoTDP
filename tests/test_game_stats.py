@@ -61,6 +61,41 @@ class GameStatsTest(unittest.TestCase):
         stats = GameStats(self.tmp)
         self.assertEqual(stats.levels('steam:1'), [])
 
+    def test_settings_round_trip(self):
+        self.assertEqual(self.stats.settings('steam:1091500'), {})
+        self.assertTrue(self.stats.put_settings('steam:1091500', {
+            'target_fps': 45, 'min_tdp': 12, 'max_tdp': 60, 'initial_tdp': 30,
+            'load_boost_enabled': False, 'load_boost_threshold': 92}, name='Cyberpunk 2077'))
+        again = GameStats(self.tmp)
+        self.assertEqual(again.settings('steam:1091500'), {
+            'target_fps': 45, 'min_tdp': 12.0, 'max_tdp': 60.0, 'initial_tdp': 30.0,
+            'load_boost_enabled': False, 'load_boost_threshold': 92.0})
+        self.assertEqual(again.name('steam:1091500'), 'Cyberpunk 2077')
+
+    def test_settings_merge_partial_update(self):
+        self.stats.put_settings('steam:1', {'target_fps': 45, 'min_tdp': 12})
+        self.stats.put_settings('steam:1', {'target_fps': 50})
+        self.assertEqual(self.stats.settings('steam:1'), {'target_fps': 50, 'min_tdp': 12.0})
+
+    def test_settings_reject_unknown_keys_and_bad_types(self):
+        self.assertFalse(self.stats.put_settings('steam:1', {'nonsense': 1}))
+        self.assertFalse(self.stats.put_settings('steam:1', {}))
+        self.stats.put_settings('steam:1', {'target_fps': 'fast', 'min_tdp': True,
+                                            'load_boost_enabled': 'yes', 'max_tdp': 55})
+        self.assertEqual(self.stats.settings('steam:1'), {'max_tdp': 55.0})
+
+    def test_settings_are_not_stored_for_default_game(self):
+        self.assertFalse(self.stats.put_settings('default', {'target_fps': 30}))
+        self.assertEqual(self.stats.settings('default'), {})
+
+    def test_settings_and_levels_live_side_by_side(self):
+        key = stats_key('steam:1', 'handheld-1920x1080')
+        self.stats.put_levels(key, [35])
+        self.stats.put_settings('steam:1', {'target_fps': 40})
+        data = json.loads((self.tmp / 'game_stats.json').read_text())
+        self.assertEqual(data[key]['levels'], [35.0])
+        self.assertEqual(data['steam:1']['settings'], {'target_fps': 40})
+
     def test_defaults_without_settings_dir(self):
         stats = GameStats(None)
         stats.put_levels('steam:1', [40])

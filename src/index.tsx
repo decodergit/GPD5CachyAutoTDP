@@ -341,6 +341,7 @@ function makeContent(serverAPI: ServerAPI) {
             <InfoRow label={tr('row.tdpBackend')} value={t.backend || 'none'}/>
             <InfoRow label={tr('row.tdpSource')} value={t.tdp_source==='setpoint' ? tr('row.tdpSource.setpoint') : t.tdp_source}/>
             <InfoRow label={tr('row.controller')} value={m.state || tr('row.controller.stopped')}/>
+            <InfoRow label={tr('row.settings')} value={m.settings_source==='game' ? tr('settings.game') : tr('settings.global')}/>
             <InfoRow label={tr('row.tdpDecision')} value={m.tdp_hold_level!=null ? tr('row.tdpCapped', m.tdp_hold_level) : m.tdp_decision}/>
             <InfoRow label={tr('search.state')} value={tr('search.state.'+((m.tdp_search&&m.tdp_search.state)||'idle'))}/>
             <InfoRow label={tr('search.good')} value={(m.tdp_search&&m.tdp_search.good_w)!=null?`${m.tdp_search.good_w} ${W}`:null}/>

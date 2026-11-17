@@ -27,7 +27,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .steam_library import game_name as steam_game_name
 
@@ -36,6 +36,10 @@ logger = logging.getLogger(__name__)
 DEFAULT_GAME = 'default'
 MAX_GAMES = 200
 _APPID_RE = re.compile(rb'AppId=(\d+)')
+# Настройки, которые запоминаются отдельно для каждой игры (3.9.0). Остальное —
+# язык, режим вентилятора, период опроса — остаётся общим для системы.
+SETTING_KEYS = ('target_fps', 'min_tdp', 'max_tdp', 'initial_tdp',
+                'load_boost_enabled', 'load_boost_threshold')
 
 
 def detect_game(proc: Path = Path('/proc')) -> Optional[str]:
@@ -114,6 +118,15 @@ def stats_key(game: str, display: Optional[str]) -> str:
 
 
 class GameStats:
+    """Рабочие уровни TDP по игре@режиму экрана и настройки по игре.
+
+    Файл <папка настроек плагина>/game_stats.json:
+        {"steam:1091500@handheld-1920x1080": {"name": "...", "levels": [35, 36], "updated": 1731400000},
+         "steam:1091500":                    {"name": "...", "settings": {"target_fps": 40}, "updated": 1731400000}}
+    Уровни привязаны к паре «игра + режим экрана», настройки (целевой FPS, границы
+    TDP, стартовый TDP, буст по нагрузке) — только к игре: одно и то же в руках и в доке.
+    """
+
     FILENAME = 'game_stats.json'
 
     def __init__(self, settings_dir):
@@ -160,11 +173,58 @@ class GameStats:
             if name:
                 entry['name'] = name
             self._data[game] = entry
-            if len(self._data) > MAX_GAMES:
-                oldest = sorted(self._data, key=lambda k: (self._data[k] or {}).get('updated', 0))
-                for k in oldest[:len(self._data) - MAX_GAMES]:
-                    self._data.pop(k, None)
+            self._evict()
             self._save()
+
+    # ---- настройки по игре ----------------------------------------------
+
+    def settings(self, game: str) -> Dict[str, Any]:
+        """Сохранённые настройки игры или {} — тогда действуют общие."""
+        if not game or game == DEFAULT_GAME:
+            return {}
+        with self._lock:
+            entry = self._data.get(game)
+            values = entry.get('settings') if isinstance(entry, dict) else None
+        if not isinstance(values, dict):
+            return {}
+        return {k: v for k, v in values.items() if k in SETTING_KEYS}
+
+    def put_settings(self, game: str, values, name: Optional[str] = None) -> bool:
+        """Сохраняет настройки игры. Неизвестные ключи и пустой набор отбрасываются."""
+        if not game or game == DEFAULT_GAME:
+            return False
+        clean: Dict[str, Any] = {}
+        for k, v in (values or {}).items():
+            if k not in SETTING_KEYS:
+                continue
+            if k == 'load_boost_enabled':
+                if isinstance(v, bool):
+                    clean[k] = v
+            elif isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            else:
+                clean[k] = int(v) if k == 'target_fps' else float(v)
+        if not clean:
+            return False
+        with self._lock:
+            entry = self._data.get(game) if isinstance(self._data.get(game), dict) else {}
+            settings = entry.get('settings') if isinstance(entry.get('settings'), dict) else {}
+            settings.update(clean)
+            entry['settings'] = settings
+            entry['updated'] = int(time.time())
+            if name:
+                entry['name'] = name
+            self._data[game] = entry
+            self._evict()
+            self._save()
+        return True
+
+    def _evict(self) -> None:
+        if len(self._data) <= MAX_GAMES:
+            return
+        oldest = sorted(self._data, key=lambda k: (self._data[k] or {}).get('updated', 0))
+        for k in oldest[:len(self._data) - MAX_GAMES]:
+            self._data.pop(k, None)
 
     def _save(self) -> None:
         if self.path is None:

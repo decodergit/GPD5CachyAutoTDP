@@ -305,8 +305,13 @@ class Plugin:
 
  @_safe(False, 'set_config_value')
  async def set_config_value(self,key,value):
+  """Сохраняет ключ. Настройки TDP дополнительно запоминаются для текущей игры."""
   if S.cfg is None: return False
-  return bool(await asyncio.to_thread(S.cfg.set_value,key,value))
+  ok=bool(await asyncio.to_thread(S.cfg.set_value,key,value))
+  if ok and S.monitor is not None:
+   try: await asyncio.to_thread(S.monitor.remember_settings,{key:value})
+   except Exception: logger.exception('AutoTDP: saving game settings failed')
+  return ok
 
  @_safe(False, 'set_language')
  async def set_language(self,language):
@@ -364,6 +369,8 @@ class Plugin:
   if not S.active: return False
   if S.monitor is None or S.cfg is None: return False
   initial=await asyncio.to_thread(S.cfg.get_value,'initial_tdp',35)
+  # Если для текущей игры сохранены свои настройки, monitor.start() применит их
+  # вместо переданных здесь общих значений (см. TDPMonitor._apply_game_settings).
   ok=await asyncio.to_thread(S.monitor.start,min_tdp,max_tdp,target_fps,initial)
   await asyncio.to_thread(S.cfg.set_value,'enabled',ok)
   return ok
@@ -380,10 +387,16 @@ class Plugin:
  @_safe(False, 'update_monitor_params')
  async def update_monitor_params(self,min_tdp=None,max_tdp=None,target_fps=None):
   ok=await asyncio.to_thread(S.monitor.set_parameters,min_tdp,max_tdp,target_fps) if S.monitor else False
+  changed={}
   if S.cfg:
-   if min_tdp is not None: await asyncio.to_thread(S.cfg.set_value,'min_tdp',float(min_tdp))
-   if max_tdp is not None: await asyncio.to_thread(S.cfg.set_value,'max_tdp',float(max_tdp))
-   if target_fps is not None: await asyncio.to_thread(S.cfg.set_value,'target_fps',int(target_fps))
+   if min_tdp is not None: changed['min_tdp']=float(min_tdp)
+   if max_tdp is not None: changed['max_tdp']=float(max_tdp)
+   if target_fps is not None: changed['target_fps']=int(target_fps)
+   for k,v in changed.items(): await asyncio.to_thread(S.cfg.set_value,k,v)
+  if changed and S.monitor is not None:
+   # Границы и цель — настройки игры: в следующей игре подставятся свои.
+   try: await asyncio.to_thread(S.monitor.remember_settings,changed)
+   except Exception: logger.exception('AutoTDP: saving game settings failed')
   return ok
 
  @_safe(False, 'set_check_interval')

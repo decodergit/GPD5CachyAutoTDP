@@ -21,11 +21,15 @@ class MonitorTest(TempSettings, unittest.TestCase):
         self.mon = TDPMonitor(self.tdp, self.cfg, None)
         self.mon.fps = self.fps
         self.display = 'handheld-2560x1600'
+        # Определение игры и экрана подменяем на изменяемые поля: цикл опрашивает их
+        # каждые 10 с в фоновом потоке, поэтому значение не должно «отскакивать»
+        # при выходе из with-блока.
+        self.detect_game_value = None
         self._patch_detect()
 
     def _patch_detect(self):
         patchers = [
-            mock.patch('backend.monitor.detect_game', return_value=None),
+            mock.patch('backend.monitor.detect_game', side_effect=lambda: self.detect_game_value),
             mock.patch('backend.monitor.detect_display', side_effect=lambda: self.display),
         ]
         for p in patchers:
@@ -144,6 +148,74 @@ class MonitorTest(TempSettings, unittest.TestCase):
         self.assertEqual(self.mon.target_fps, 50)
         self.assertEqual(self.mon.fps_ctl.max_w, 60)
 
+    # --- настройки по играм -----------------------------------------------
+    def test_game_settings_override_start_arguments(self):
+        self.mon.game_stats.put_settings('steam:1088710', {
+            'target_fps': 55, 'min_tdp': 20, 'max_tdp': 60, 'load_boost_threshold': 92})
+        self.detect_game_value = 'steam:1088710'
+        self.start(min_tdp=15, max_tdp=80, target_fps=40)
+        self.assertEqual(self.mon.target_fps, 55)
+        self.assertEqual(self.mon.min_tdp, 20)
+        self.assertEqual(self.mon.max_tdp, 60)
+        self.assertEqual(self.mon.fps_ctl.max_w, 60)
+        self.assertEqual(self.mon.settings_source, 'game')
+        # Применённые значения видны и в конфиге — панель показывает именно их.
+        self.assertEqual(self.cfg.get_value('target_fps'), 55)
+        self.assertEqual(self.cfg.get_value('max_tdp'), 60)
+        self.assertEqual(self.cfg.get_value('load_boost_threshold'), 92)
+
+    def test_game_without_settings_uses_common_values(self):
+        self.start(target_fps=45, max_tdp=70)
+        self.assertEqual(self.mon.target_fps, 45)
+        self.assertEqual(self.mon.max_tdp, 70)
+        self.assertEqual(self.mon.settings_source, 'global')
+
+    def test_switching_game_applies_its_settings(self):
+        self.mon.game_stats.put_settings('steam:2', {'target_fps': 30, 'max_tdp': 45})
+        self.start(target_fps=50)
+        self.assertEqual(self.mon.target_fps, 50)
+        self.detect_game_value = 'steam:2'
+        self.mon._game_checked = -1e9
+        self.mon._update_game()
+        self.assertEqual(self.mon.target_fps, 30)
+        self.assertEqual(self.mon.max_tdp, 45)
+        self.assertEqual(self.mon.settings_source, 'game')
+
+    def test_remember_settings_stores_for_current_game(self):
+        self.start()
+        self.detect_game_value = 'steam:7'
+        self.mon._game_checked = -1e9
+        self.mon._update_game()
+        self.assertTrue(self.mon.remember_settings({'target_fps': 48}))
+        self.assertEqual(self.mon.game_stats.settings('steam:7'), {'target_fps': 48})
+        self.assertEqual(self.mon.get_stats()['settings_source'], 'game')
+        # Данные на диске: следующая игра подставит их.
+        self.assertEqual(self.mon.game_stats.settings('steam:7')['target_fps'], 48)
+
+    def test_remember_settings_ignores_unknown_keys_and_stopped_monitor(self):
+        self.start()
+        self.detect_game_value = 'steam:7'
+        self.mon._game_checked = -1e9
+        self.mon._update_game()
+        self.assertFalse(self.mon.remember_settings({'language': 'ru'}))
+        self.mon._running = False
+        self.assertFalse(self.mon.remember_settings({'target_fps': 48}))
+        self.assertEqual(self.mon.game_stats.settings('steam:7'), {})
+
+    def test_remember_settings_without_game(self):
+        self.start()
+        self.assertFalse(self.mon.remember_settings({'target_fps': 48}))
+
+    def test_settings_are_clamped_to_hardware_limits(self):
+        self.tdp.max_w = 70.0
+        self.mon.game_stats.put_settings('steam:9', {'max_tdp': 200, 'min_tdp': 80,
+                                                     'target_fps': 500})
+        self.detect_game_value = 'steam:9'
+        self.start()
+        self.assertEqual(self.mon.max_tdp, 70.0)
+        self.assertLessEqual(self.mon.min_tdp, self.mon.max_tdp)
+        self.assertEqual(self.mon.target_fps, 120)
+
     # --- имя игры ---------------------------------------------------------
     def test_game_name_comes_from_steam_library(self):
         home = self.tmp / 'home'
@@ -151,8 +223,8 @@ class MonitorTest(TempSettings, unittest.TestCase):
         steamapps.mkdir(parents=True)
         (steamapps / 'appmanifest_1088710.acf').write_text(
             '"AppState"\n{\n\t"name"\t\t"Yakuza 3 Remastered"\n}\n')
-        with mock.patch.dict(os.environ, {'DECKY_USER_HOME': str(home)}), \
-                mock.patch('backend.monitor.detect_game', return_value='steam:1088710'):
+        self.detect_game_value = 'steam:1088710'
+        with mock.patch.dict(os.environ, {'DECKY_USER_HOME': str(home)}):
             self.mon._game_checked = -1e9
             self.mon._update_game()
         self.assertEqual(self.mon.game, 'steam:1088710')
