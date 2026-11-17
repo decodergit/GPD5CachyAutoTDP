@@ -194,11 +194,6 @@ Redesigned panel: less text, the important things first.
 - Added thread-safe, atomic configuration writes.
 - Removed per-adjustment config writes from the AutoTDP control loop.
 - Debounced live Target FPS / TDP slider changes.
-- Serialized TDP backend access and removed `ryzenadj -i` from Strix Halo live telemetry.
-- Moved blocking backend calls off the Decky asyncio event loop.
-- Added thread-safe, atomic configuration writes.
-- Removed per-adjustment config writes from the AutoTDP control loop.
-- Debounced live Target FPS / TDP slider changes.
 
 
 ## 1.2.1
