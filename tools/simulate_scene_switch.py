@@ -5,7 +5,7 @@
 Симуляция «локация -> меню -> локация» на настоящем FpsHoldController.
 
 Модель игры: FPS = need_fps * (W / need_w) ** 0.9, не выше кэпа сцены, плюс шум.
-  * локация: 42 fps на 35 W (цель 40 + 2), кэп 60;
+  * локация: 42 fps на 35 W (цель 40), кэп 60;
   * меню: 60 fps уже на 9 W, кэп 60.
 Опрос раз в interval секунд, FPS — среднее за последние 0.6 с (как AVG_SAMPLES=30
 при ~48 строках/с в логе mangoapp). TDP применяется мгновенно.
@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.fps_hold_controller import FpsHoldController  # noqa: E402
 
-GOAL = 42.0
+GOAL = 40.0
 SCENES = {
     'location': dict(need_fps=42.0, need_w=35.0, cap=60.0),
     'menu': dict(need_fps=60.0, need_w=9.0, cap=60.0),

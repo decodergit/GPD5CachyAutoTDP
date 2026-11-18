@@ -11,7 +11,8 @@ GOAL = 42.0
 
 def controller(**kwargs) -> FpsHoldController:
     defaults = dict(min_w=10.0, max_w=80.0, raise_interval_sec=1.0, plateau_sec=3.0,
-                    probe_sec=2.0, settle_sec=0.5, surplus_confirm_sec=1.0)
+                    probe_sec=2.0, settle_sec=0.5, surplus_confirm_sec=1.0,
+                    raise_deadband=1.0, lower_deadband=2.0)
     defaults.update(kwargs)
     ctl = FpsHoldController(**defaults)
     ctl._goal_now = GOAL
@@ -85,6 +86,45 @@ class DeadbandAndRaiseTest(unittest.TestCase):
         self.assertLessEqual(ctl._raise_step(30.0, GOAL, 34.0), ctl.REPROBE_STEP_W)
         # Ниже выученного потолка шаг обычный.
         self.assertGreater(ctl._raise_step(30.0, GOAL, 20.0), ctl.REPROBE_STEP_W)
+
+
+class BandTest(unittest.TestCase):
+    """Цель = заданный FPS (3.10.0): просадка на 1 кадр поднимает, избыток до 2 не снижает."""
+
+    def test_raise_starts_one_frame_below_goal(self):
+        ctl = controller()
+        t = feed(ctl, 0.0, 6.0, GOAL - 0.5)
+        self.assertEqual(ctl.decide(t, 30.0, GOAL), 30.0, 'полкадра ниже цели — не повод')
+        t = feed(ctl, t, t + 6.0, GOAL - 1.5)
+        self.assertGreater(ctl.decide(t, 30.0, GOAL), 30.0, '1.5 кадра ниже цели — подъём')
+
+    def test_lowering_needs_more_than_two_frames_above_goal(self):
+        ctl = controller(surplus_confirm_sec=1.0)
+        t = feed(ctl, 0.0, 8.0, GOAL + 1.5)
+        self.assertEqual(ctl.decide(t, 40.0, GOAL), 40.0, 'избыток 1.5 — это шум, не повод снижать')
+        # Кадров стало заметно больше: сначала подтверждение избытка, затем проба вниз.
+        t = feed(ctl, t, t + 4.0, GOAL + 3.0)
+        self.assertEqual(ctl.decide(t, 40.0, GOAL), 40.0, 'избыток должен подтвердиться')
+        t = feed(ctl, t, t + 3.0, GOAL + 3.0)
+        self.assertLess(ctl.decide(t, 40.0, GOAL), 40.0, 'избыток 3 — проба вниз')
+
+    def test_search_success_needs_exactly_the_goal(self):
+        """Проба засчитывается от заданной цели, а не от цели с запасом."""
+        ctl = controller()
+        ctl._good_w = 40.0
+        ctl._search_probe = (0.0, 30.0)
+        ctl._probes = 0
+        feed(ctl, 1.0, 4.0, GOAL)          # ровно цель
+        ctl.decide(4.0, 30.0, GOAL)
+        self.assertEqual(ctl.search_state()['good_w'], 30.0)
+
+    def test_search_fails_half_frame_below_goal(self):
+        ctl = controller()
+        ctl._good_w = 40.0
+        ctl._search_probe = (0.0, 30.0)
+        feed(ctl, 1.0, 4.0, GOAL - 0.5)
+        ctl.decide(4.0, 30.0, GOAL)
+        self.assertEqual(ctl.search_state()['bad_w'], 30.0)
 
 
 class PlateauTest(unittest.TestCase):

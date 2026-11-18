@@ -22,7 +22,7 @@ The project is provided as-is under the MIT License. Hardware-control operations
 
 ## Features
 
-- **Automatic TDP control to a target FPS.** You set a Target FPS; the plugin keeps the frame rate at or slightly above it and lowers the TDP when there is spare performance.
+- **Automatic TDP control to a target FPS.** You set a Target FPS; the plugin holds exactly that frame rate (no built-in margin above it) and lowers the TDP when there is spare performance.
 - **Minimum and maximum TDP** limits, and a **Start TDP** that is applied when Auto TDP is switched off.
 - **High-load TDP boost.** Sustained high CPU load raises the TDP even when FPS is on target, which helps shader compilation. High GPU load raises the TDP only when FPS is below target. The threshold is adjustable (90–100 %).
 - **Plateau detection.** If raising the TDP no longer increases FPS, the TDP is capped at that level for a while, so the plugin does not keep spending power for nothing.
@@ -47,10 +47,10 @@ The plugin reads the live FPS stream from the MangoHud/mangoapp CSV logs. Every 
 Each control cycle the plugin:
 
 1. Reads the FPS and the CPU/GPU load.
-2. Compares the smoothed FPS with an **effective goal**, which is the Target FPS plus a small margin of 2 FPS.
-3. Inside a dead band around the goal, it changes nothing.
+2. Compares the smoothed FPS with the goal, which is **exactly the Target FPS** — the plugin does not aim above what you asked for.
+3. The dead band is asymmetric: it raises the TDP as soon as FPS is **1 frame below** the goal, and it does not lower the TDP until FPS is **more than 2 frames above** it. One noisy reading moves nothing.
 4. When FPS is below the goal, it raises the TDP by a step proportional to the available TDP range and to the shortfall in frames: a large shortfall on a wide range gives a big step, a small shortfall near the goal gives a small one. The step is capped so it cannot jump far past the working level. The poll interval is adjustable (0.5–5 s, default 1 s): a shorter interval reacts faster and raises the TDP sooner. The plateau window and the raise interval follow it.
-5. When FPS stays above the goal for a few seconds, it **searches for the lowest TDP that still holds the goal** by halving the interval. It remembers the lowest level that held the goal and the highest level that did not, and tries the middle of that interval. A successful try moves the upper bound down; a failed try (FPS below the goal) is undone at once and moves the lower bound up. The search ends when the interval is 2 W or less, usually after 4–6 tries. A single frame above the goal does not lower the TDP.
+5. When FPS stays above the goal for a few seconds, it **searches for the lowest TDP that still holds the goal** by halving the interval. It remembers the lowest level that held the goal and the highest level that did not, and tries the middle of that interval. A try counts as successful when the measured FPS reaches the goal itself; a failed try is undone at once and moves the lower bound up. The search ends when the interval is 2 W or less, usually after 4–6 tries. A single frame above the goal does not lower the TDP.
 6. If a raise does not bring FPS up, the TDP is capped at that level for a while.
 7. The search bounds are forgotten when the scene becomes heavier (FPS drops below the goal at the found level), after any raise, and after 90 seconds. If FPS stays well above the goal after the search has finished, a new search starts from the current level.
 

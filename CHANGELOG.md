@@ -1,3 +1,12 @@
+## 3.10.0
+
+- **No more "+2 FPS".** The goal is now exactly the Target FPS: the plugin no longer aims two frames above what you asked for, and the panel shows the goal you configured. At 40 FPS this saves about 5 % of the TDP (the controller used to hold 42), about 7 % at 30 FPS.
+- **Asymmetric dead band** instead of the symmetric ±2 around the shifted goal: the TDP is raised as soon as FPS is 1 frame below the goal, and is not lowered until FPS is more than 2 frames above it. Before, the raise started exactly at the target and the lower threshold sat at target + 4. One noisy reading still changes nothing.
+- A probe in the minimum-TDP search now counts as successful when the measured FPS reaches the goal itself, so the found level is the lowest one that holds *your* target.
+- Diagnostics reports the goal as `goal_fps` (was `effective_target_fps`, which carried the +2); the chart line and the FPS tiles follow the configured target.
+- `tools/analyze_metrics.py` compares against the target itself and prints both "below the goal" and "below the goal − 2"; `tools/simulate_scene_switch.py` now simulates a 40 FPS goal (it used 40 + 2) and settles 1 W lower with the same menu recovery time.
+- Build row shows 3.10.0.
+
 ## 3.9.0
 
 - **The game's name and icon are shown in the panel.** The name now also comes from `shortcuts.vdf`, so a shortcut added to Steam gets its real name instead of "game not detected". The icon is read from the Steam icon cache (`appcache/librarycache/<id>/`, where the icon is the small hashed file and `header.jpg`/`library_hero.jpg` are covers), from a custom `grid/<id>_icon.png`, or from the icon path saved in the shortcut. It is read once per game and passed to the panel as a data URL, so the Steam UI needs no file access. New RPC `get_game_icon`.

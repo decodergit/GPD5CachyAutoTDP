@@ -202,7 +202,7 @@ function makeContent(serverAPI: ServerAPI) {
     const initialTdp=safeNum(cfg.initial_tdp,35);
 
     // --- сводка
-    const goal = m.effective_target_fps!=null ? safeNum(m.effective_target_fps,0) : target+2;
+    const goal = m.goal_fps!=null ? safeNum(m.goal_fps,target) : target;
     const fps = m.last_fps!=null ? safeNum(m.last_fps,0) : null;
     const tdpNow = t.current_tdp!=null ? safeNum(t.current_tdp,0) : null;
     const temp = f.current_temperature!=null ? safeNum(f.current_temperature,0) : null;

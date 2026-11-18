@@ -130,6 +130,20 @@ class MonitorTest(TempSettings, unittest.TestCase):
         self.assertEqual(self.tdp.current_w, level)
 
     # --- параметры и границы ---------------------------------------------
+    def test_goal_is_exactly_the_target(self):
+        """3.10.0: никакого «+2» — в панель уходит ровно заданная цель."""
+        self.start(target_fps=40)
+        stats = self.mon.get_stats()
+        self.assertEqual(stats['goal_fps'], 40.0)
+        self.assertEqual(stats['target_fps'], 40)
+        self.assertNotIn('effective_target_fps', stats)
+
+    def test_band_does_not_raise_on_half_frame_deficit(self):
+        self.fps._default = {'fps': 39.5, 'cpu_load': 10.0, 'gpu_load': 10.0}
+        self.start(target_fps=40)
+        time.sleep(0.3)
+        self.assertEqual(self.tdp.current_w, 30.0, 'просадка меньше кадра — не повод поднимать')
+
     def test_interval_is_clamped_like_the_ui(self):
         self.cfg.set_internal('check_interval_sec', 20.0)
         self.mon.refresh_bounds()

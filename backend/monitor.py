@@ -27,8 +27,6 @@ class TDPMonitorException(Exception):
     pass
 
 
-# Эффективная цель FPS = заданная пользователем + EFFECTIVE_OFFSET.
-EFFECTIVE_OFFSET = 2
 LOAD_BOOST_STEP_W = 5.0
 LOAD_BOOST_INTERVAL_SEC = 1.5
 GAME_DETECT_SEC = 10.0
@@ -436,7 +434,9 @@ class TDPMonitor:
                     now = time.time()
                     threshold = float(self.cfg.get_value('load_boost_threshold', 95))
                     boost_enabled = bool(self.cfg.get_value('load_boost_enabled', True))
-                    effective = float(self.target_fps) + EFFECTIVE_OFFSET
+                    # Цель — ровно заданный FPS (3.10.0): запаса сверху больше нет,
+                    # просадку ловит raise_deadband контроллера.
+                    goal = float(self.target_fps)
                     high_cpu = cpu is not None and cpu > threshold
                     high_gpu = gpu is not None and gpu > threshold
                     # Замер отдаётся контроллеру всегда, в том числе во время буста: иначе
@@ -445,7 +445,7 @@ class TDPMonitor:
                     self.fps_ctl.observe(now, fps)
                     # CPU load boost не зависит от FPS (компиляция шейдеров).
                     # GPU load boost — только при дефиците FPS, иначе жёсткий кап FPS поднимет TDP до максимума.
-                    load_boost = boost_enabled and (high_cpu or (high_gpu and fps < effective))
+                    load_boost = boost_enabled and (high_cpu or (high_gpu and fps < goal))
 
                     if load_boost:
                         # Потолок плато действует и на буст: не выше, чем контроллер уже признал бесполезным.
@@ -463,14 +463,14 @@ class TDPMonitor:
                         self.tdp_decision = 'load boost' if target > cur + 0.5 else 'load boost: потолок плато'
                         self.phase = 'boost'
                     else:
-                        new_w = self.fps_ctl.decide(now, cur, effective)
+                        new_w = self.fps_ctl.decide(now, cur, goal)
                         self.tdp_decision = self.fps_ctl.reason
                         if abs(new_w - cur) >= 0.5:
                             if not self._apply(new_w):
                                 # Изменение обрезано границей — проба плато не должна считать его состоявшимся.
                                 self.fps_ctl.cancel_probe()
                         self.tdp_hold_level = self.fps_ctl.ceiling_now(now)
-                        self.phase = self._phase(cur, new_w, fps, effective)
+                        self.phase = self._phase(cur, new_w, fps, goal)
                     self.history.append((now, float(fps), float(self.last_tdp)))
                     self.state = self.STATE_RUNNING
                 self._stats['total_runtime_sec'] = int(time.time() - started)
@@ -488,7 +488,7 @@ class TDPMonitor:
             return 'lowering'
         if self.fps_ctl.search_state().get('state') == 'probing':
             return 'probing'
-        if fps < goal - self.fps_ctl.deadband:
+        if fps < goal - self.fps_ctl.raise_deadband:
             # «Не хватает на пределе» — только если TDP упёрся в максимум или потолок плато;
             # иначе это пауза между шагами подъёма.
             ceil = self.fps_ctl.ceiling_now(time.time())
@@ -516,7 +516,7 @@ class TDPMonitor:
                 'load_boost_enabled': bool(self.cfg.get_value('load_boost_enabled', True)),
                 'load_boost_threshold': float(self.cfg.get_value('load_boost_threshold', 95)),
                 'last_tdp': self.last_tdp,
-                'effective_target_fps': self.target_fps + EFFECTIVE_OFFSET,
+                'goal_fps': float(self.target_fps),
                 'tdp_hold_level': self.tdp_hold_level,
                 'tdp_decision': self.tdp_decision,
                 'tdp_search': self.fps_ctl.search_state(),

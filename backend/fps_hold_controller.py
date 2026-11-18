@@ -1,12 +1,23 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 GPD5CachyAutoTDP Contributors
 """
-Контроллер удержания FPS (версия 2.4.0).
+Контроллер удержания FPS (версия 3.10.0).
 
-Цель: держать FPS не ниже эффективной цели (заданная + EFFECTIVE_OFFSET) при наименьшем TDP.
+Цель — ровно тот FPS, который задал пользователь, без запаса сверху.
+
+Мёртвая зона асимметричная (3.10.0). Раньше цель была «заданная + 2» при зоне ±2:
+подъём начинался на цели, снижение — на цели + 4, а проба поиска засчитывалась
+только от цели + 2. Пользователь просил 40, а плагин держал 42 и жёг на это ~5 %
+мощности. Теперь:
+  * подъём: fps < goal - raise_deadband (по умолчанию 1) — просадку ниже цели видно
+    сразу, но один шумный замер не поднимает TDP;
+  * снижение: избыток больше lower_deadband (по умолчанию 2) — на шум выше цели
+    TDP не меняется;
+  * проба поиска успешна при fps >= goal (success_tolerance = 0) — минимум ищется
+    для заданной цели, а не для цели с запасом.
 
 Подъём (дефицит кадров) — пошаговый, как раньше:
-  * fps < goal - deadband: TDP += шаг, пропорциональный диапазону TDP и дефициту кадров,
+  * fps < goal - raise_deadband: TDP += шаг, пропорциональный диапазону TDP и дефициту кадров,
     не чаще raise_interval_sec;
   * плато: если подъём не дал +plateau_gain fps за plateau_sec, текущий TDP — потолок
     на plateau_hold_sec.
@@ -41,9 +52,6 @@
 from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-EFFECTIVE_OFFSET = 2
-
-
 class FpsHoldController:
     # Шаг подъёма выше выученного потолка: только маленькая проба.
     REPROBE_STEP_W = 2.0
@@ -66,7 +74,8 @@ class FpsHoldController:
     RECALL_EXPONENT = 1.0 / 0.9
     RECALL_EST_MARGIN = 1.5
 
-    def __init__(self, deadband: float = 2.0, smooth_sec: float = 4.0,
+    def __init__(self, raise_deadband: float = 1.0, lower_deadband: float = 2.0,
+                 smooth_sec: float = 4.0,
                  raise_interval_sec: float = 2.0, surplus_confirm_sec: float = 3.0,
                  min_w: float = 5.0, max_w: float = 80.0,
                  raise_gain: float = 0.35, raise_max_frac: float = 0.5,
@@ -77,7 +86,8 @@ class FpsHoldController:
                  max_probe_step_w: float = 16.0, resolution_w: float = 2.0,
                  success_tolerance: float = 0.0, fail_fast_fps: float = 4.0,
                  bounds_ttl_sec: float = 90.0, research_after_sec: float = 20.0):
-        self.deadband = float(deadband)
+        self.raise_deadband = float(raise_deadband)
+        self.lower_deadband = float(lower_deadband)
         self.smooth_sec = float(smooth_sec)
         self.raise_interval_sec = float(raise_interval_sec)
         self.surplus_confirm_sec = float(surplus_confirm_sec)
@@ -241,8 +251,8 @@ class FpsHoldController:
 
     def _track_stable(self, now: float, cur_w: float, fps: float, fast: float, goal: float) -> None:
         """Запоминает TDP, на котором FPS устойчиво держится около цели."""
-        near = (goal - self.deadband <= fps <= goal + self.deadband + 3.0
-                and goal - self.deadband - 1.0 <= fast)
+        near = (goal - self.raise_deadband <= fps <= goal + self.lower_deadband + 3.0
+                and goal - self.raise_deadband - 1.0 <= fast)
         if not near or self._search_probe is not None:
             self._stable_w = None
             return
@@ -331,7 +341,7 @@ class FpsHoldController:
         gain = fps_after - fps_before
         # Потолок имеет смысл только если кадров всё ещё не хватает. Если подъём вывел
         # FPS на цель, «маленький прирост» — не плато, а уже достигнутый результат.
-        still_short = fps_after < self._goal_now - self.deadband
+        still_short = fps_after < self._goal_now - self.raise_deadband
         if gain < required and still_short:
             # Один провал может быть шумом: за окно проходит два-три замера, и ±1.5 fps
             # шума легко перекрывают порог. Потолок ставим только после двух провалов
@@ -510,7 +520,7 @@ class FpsHoldController:
                 return nxt
 
         # 2. Дефицит: пошаговый подъём; известные границы поиска больше не верны.
-        if dev < -self.deadband:
+        if dev < -self.raise_deadband:
             self._surplus_since = None
             if self._good_w is not None or self._done:
                 self._reset_search()
@@ -557,7 +567,7 @@ class FpsHoldController:
             return new
 
         # 3. Избыток: поиск минимума делением отрезка.
-        if surplus_fps - goal > self.deadband:
+        if surplus_fps - goal > self.lower_deadband:
             if self._surplus_since is None:
                 self._surplus_since = now
             held = now - self._surplus_since

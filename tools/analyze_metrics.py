@@ -49,7 +49,7 @@ def main():
         print('Слишком мало строк для анализа:', len(rows))
         return 1
 
-    goal = args.target_fps + 2.0
+    goal = args.target_fps          # 3.10.0: цель — заданный FPS, без запаса сверху
     changes = []          # (t, from, to)
     for i in range(1, len(rows)):
         a, b = rows[i - 1]['tdp'], rows[i]['tdp']
@@ -74,7 +74,8 @@ def main():
             fall_times.append((tc, fr, to))
 
     fps_vals = [r['fps'] for r in rows if r['fps'] is not None]
-    below = sum(1 for f in fps_vals if f < goal - args.deadband)
+    below = sum(1 for f in fps_vals if f < goal)
+    hard = sum(1 for f in fps_vals if f < goal - args.deadband)
     temps = [r['temp'] for r in rows if r['temp'] is not None]
     pwms = [r['pwm'] for r in rows if r['pwm'] is not None]
     rpm_changes = sum(1 for i in range(1, len(rows))
@@ -90,8 +91,9 @@ def main():
         print(f'  первый шаг вниз на {lowers[0][0]:.0f} с')
     print(f'Смен TDP всего: {len(changes)} (в среднем раз в {rows[-1]["t"] / max(1, len(changes)):.1f} с)')
     if fps_vals:
-        print(f'FPS: средний {sum(fps_vals) / len(fps_vals):.1f}, ниже цели-{args.deadband:.0f}: '
-              f'{below * 100.0 / len(fps_vals):.0f}% времени')
+        print(f'FPS: средний {sum(fps_vals) / len(fps_vals):.1f}, ниже цели: '
+              f'{below * 100.0 / len(fps_vals):.0f}%, ниже цели-{args.deadband:.0f}: '
+              f'{hard * 100.0 / len(fps_vals):.0f}% времени')
     if temps:
         print(f'Температура: максимум {max(temps):.1f} °C, средняя {sum(temps) / len(temps):.1f} °C')
     print(f'Вентилятор: изменений ШИМ {pwm_changes}, изменений оборотов {rpm_changes}')
