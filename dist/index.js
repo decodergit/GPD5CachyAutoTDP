@@ -670,8 +670,10 @@ var AutoTDP_Plugin = (function (React, ui) {
                 rpc('get_game_icon').then((res) => {
                     if (cancelled)
                         return;
-                    const data = res && typeof res.data === 'string' && res.data.startsWith('data:image/') ? res.data : null;
-                    setGameIcon(data);
+                    // unwrap выше разворачивает конверты Decky, поэтому ответ может прийти как
+                    // объект с полем icon или как сама строка — принимаем оба вида.
+                    const raw = typeof res === 'string' ? res : (res && typeof res.icon === 'string' ? res.icon : null);
+                    setGameIcon(raw && raw.startsWith('data:image/') ? raw : null);
                 });
                 return () => { cancelled = true; };
             }, [gameId]);

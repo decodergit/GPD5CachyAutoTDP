@@ -87,14 +87,21 @@ class GameIconRpcTest(unittest.TestCase):
         self._monitor('steam:1088710')
         result = asyncio.run(main.Plugin().get_game_icon())
         self.assertEqual(result['game'], 'steam:1088710')
-        self.assertTrue(result['data'].startswith('data:image/jpeg;base64,'))
+        self.assertTrue(result['icon'].startswith('data:image/jpeg;base64,'))
         self.assertEqual(result['source'], 'cache')
+
+    def test_payload_has_no_decky_envelope_keys(self):
+        """Панель разворачивает ответы unwrap(): поля result и data она считает конвертом."""
+        self._monitor('steam:1088710')
+        result = asyncio.run(main.Plugin().get_game_icon())
+        self.assertEqual({'result', 'data'} & set(result), set(),
+                         'иконка должна ехать в поле icon, иначе unwrap вернёт пустоту')
 
     def test_no_game_and_non_steam_game_return_empty(self):
         for game in (None, 'default'):
             self._monitor(game)
             result = asyncio.run(main.Plugin().get_game_icon())
-            self.assertIsNone(result['data'])
+            self.assertIsNone(result['icon'])
             self.assertEqual(result['game'], game)
 
 

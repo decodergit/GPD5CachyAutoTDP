@@ -170,17 +170,17 @@ class SteamLibraryTest(unittest.TestCase):
         icon = folder / 'hash.jpg'
         icon.write_bytes(JPEG + b'icon')
         first = sl.icon_for_game('steam:7', self.home)
-        self.assertTrue(first['data'].startswith('data:image/jpeg'))
+        self.assertTrue(first['icon'].startswith('data:image/jpeg'))
         self.assertEqual(first['source'], 'cache')
         self.assertIs(sl.icon_for_game('steam:7', self.home), first, 'второй вызов берёт кеш')
         icon.write_bytes(JPEG + b'icon-changed')
         second = sl.icon_for_game('steam:7', self.home)
         self.assertIsNot(second, first)
-        self.assertNotEqual(second['data'], first['data'])
+        self.assertNotEqual(second['icon'], first['icon'])
 
     def test_icon_for_game_without_icon(self):
         result = sl.icon_for_game('steam:9', self.home)
-        self.assertIsNone(result['data'])
+        self.assertIsNone(result['icon'])
         self.assertIsNone(result['source'])
 
 

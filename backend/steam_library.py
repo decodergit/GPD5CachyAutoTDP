@@ -280,13 +280,17 @@ _icon_cache: Dict[str, Tuple[Tuple[str, int, int], dict]] = {}
 
 
 def icon_for_game(game: Optional[str], home: Optional[Path] = None) -> dict:
-    """{'game', 'name', 'data', 'source'} для интерфейса. Кешируется по файлу."""
+    """{'game', 'name', 'icon', 'source'} для интерфейса. Кешируется по файлу.
+
+    Ключ называется `icon`, а не `data`: панель разворачивает ответы Decky функцией
+    unwrap(), и поле `data` она принимает за конверт {data: …} — иконка терялась.
+    """
     if not game:
-        return {'game': None, 'name': None, 'data': None, 'source': None}
+        return {'game': None, 'name': None, 'icon': None, 'source': None}
     found = find_icon(game, home)
     if found is None:
         _icon_cache.pop(game, None)
-        return {'game': game, 'name': game_name(game, home), 'data': None, 'source': None}
+        return {'game': game, 'name': game_name(game, home), 'icon': None, 'source': None}
     path, source = found
     try:
         st = path.stat()
@@ -296,7 +300,7 @@ def icon_for_game(game: Optional[str], home: Optional[Path] = None) -> dict:
     cached = _icon_cache.get(game)
     if cached and cached[0] == key:
         return cached[1]
-    result = {'game': game, 'name': game_name(game, home), 'data': icon_data_url(path),
+    result = {'game': game, 'name': game_name(game, home), 'icon': icon_data_url(path),
               'source': source, 'path': str(path)}
     _icon_cache[game] = (key, result)
     return result
