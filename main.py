@@ -343,6 +343,12 @@ class Plugin:
  # ---- статистика ------------------------------------------------------
  @_safe(dict, 'get_stats')
  async def get_stats(self):
+  # Панель опрашивает состояние раз в 2 с: заодно определяем игру, даже когда Auto TDP
+  # выключен. Иначе её настройки не подставлялись при запуске игры, а ползунки,
+  # подвинутые до включения управления, не запоминались для игры.
+  if S.active and S.monitor is not None:
+   try: await asyncio.to_thread(S.monitor.poll_game)
+   except Exception: logger.exception('AutoTDP: game detection on stats failed')
   def _stats():
    r={'tdp':S.tdp.stats() if S.tdp else {'backend':'none'},
       'fan':S.fan.get_stats() if S.fan else {'available':False},

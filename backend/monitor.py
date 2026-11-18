@@ -51,6 +51,9 @@ class TDPMonitor:
         # Запись TDP из цикла и сброс TDP в stop() сериализованы: иначе сброс на стартовый
         # уровень мог быть перебит шагом цикла, который уже висел внутри ryzenadj.
         self._write_lock = threading.Lock()
+        # Определение игры зовут и цикл, и панель (get_stats): без блокировки они
+        # могли одновременно сбросить окна контроллера и дважды записать конфиг.
+        self._game_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
         self._running = False
@@ -104,7 +107,13 @@ class TDPMonitor:
             self.fps_ctl.reset()
             self.history.clear()
             self.phase = ''
+            # Игру определяем заново: цикл мог остановиться в другой игре, и тогда
+            # проверка «ключ не изменился» пропустила бы подстановку её настроек.
             self._game_checked = -1e9
+            self.game = None
+            self.stats_key = None
+            self.game_settings = {}
+            self.settings_source = 'global'
             self._update_game()
             cur = self.tdp.current_w
             if cur is None:
@@ -113,6 +122,9 @@ class TDPMonitor:
                     cur = saved_tdp
                 else:
                     cur = initial_tdp if initial_tdp is not None else self.cfg.get_value('initial_tdp', 35)
+            # Стартовый TDP игры главнее сохранённой уставки прошлого запуска.
+            if self.settings_source == 'game' and (self.game_settings or {}).get('initial_tdp') is not None:
+                cur = self._clamp_w(self.game_settings['initial_tdp'])
             cur = max(self.min_tdp, min(self.max_tdp, float(cur)))
             try:
                 with self._write_lock:
@@ -216,7 +228,27 @@ class TDPMonitor:
         now = time.monotonic()
         if now - self._game_checked < GAME_DETECT_SEC:
             return
+        if not self._game_lock.acquire(blocking=False):
+            return
         self._game_checked = now
+        try:
+            self._update_game_locked(apply_level=apply_level)
+        finally:
+            self._game_lock.release()
+
+    def poll_game(self):
+        """Определяет игру, даже когда Auto TDP выключен (зовёт панель из get_stats).
+
+        Без этого настройки игры не подставлялись, пока управление не включено, а
+        ползунки, подвинутые до включения, не попадали в настройки игры: игра была
+        неизвестна, потому что её определял только цикл управления.
+        """
+        if self._game_lock.locked():
+            return False
+        self._update_game(apply_level=False)
+        return self.game is not None
+
+    def _update_game_locked(self, apply_level=False):
         try:
             game = detect_game() or DEFAULT_GAME
         except Exception as e:  # noqa: BLE001
@@ -238,14 +270,18 @@ class TDPMonitor:
         # Потолки и границы прошлой игры или прошлого режима экрана здесь не действуют.
         self.fps_ctl.reset()
         self.fps_ctl.set_levels(self.game_stats.levels(key))
+        started_at_game_tdp = False
         if game_changed:
             self._apply_game_settings()
-        logger.info('AutoTDP: game %s (%s), display %s, saved levels %s',
-                    game, self.game_name, display, self.fps_ctl.levels())
+            # У игры может быть свой стартовый TDP: начинаем с него, а не набираем шагами.
+            started_at_game_tdp = self._apply_game_start_tdp()
+        logger.info('AutoTDP: game %s (%s), display %s, saved levels %s, settings %s',
+                    game, self.game_name, display, self.fps_ctl.levels(),
+                    self.game_settings or 'common')
         # Смена режима посреди игры (док <-> в руках): сразу ставим типичный уровень
         # нового режима, не дожидаясь просадки или долгого поиска вниз.
         typical = self.fps_ctl.typical_level()
-        if apply_level and typical is not None and self.last_tdp is not None \
+        if apply_level and not started_at_game_tdp and typical is not None and self.last_tdp is not None \
                 and abs(typical - float(self.last_tdp)) >= 4.0:
             try:
                 if self._apply(typical):
@@ -304,6 +340,23 @@ class TDPMonitor:
         logger.info('AutoTDP: settings of %s applied: %s', self.game, applied)
         return True
 
+    def _apply_game_start_tdp(self) -> bool:
+        """Ставит стартовый TDP игры, если он у неё есть. Возвращает True, если записал."""
+        if not self._running:
+            return False
+        value = (self.game_settings or {}).get('initial_tdp')
+        if value is None:
+            return False
+        target = self._clamp_w(value)
+        try:
+            if not self._apply(target):
+                return False
+        except Exception as e:  # noqa: BLE001 - ошибка записи не должна ломать цикл
+            logger.warning('AutoTDP: game start TDP failed: %s', e)
+            return False
+        self.tdp_decision = f'стартовый TDP игры {target:g} W'
+        return True
+
     def remember_settings(self, values) -> bool:
         """Запоминает настройки для текущей игры (пользователь подвинул ползунок).
 
@@ -311,9 +364,12 @@ class TDPMonitor:
         в config.json, и запись на каждое изменение там уже есть.
         """
         game = self.game
-        if not game or game == DEFAULT_GAME or not self._running:
-            # Без работающего цикла игра не определяется: записали бы настройки
-            # игры, которая уже закрыта.
+        if not game or game == DEFAULT_GAME:
+            return False
+        # Игру определяет цикл или панель (poll_game); если определение устарело,
+        # писали бы настройки игры, которая уже закрыта.
+        fresh = self._running or (time.monotonic() - self._game_checked <= GAME_DETECT_SEC)
+        if not fresh:
             return False
         clean = {k: v for k, v in (values or {}).items() if k in SETTING_KEYS}
         if not clean:

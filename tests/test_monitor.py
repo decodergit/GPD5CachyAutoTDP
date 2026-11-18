@@ -192,15 +192,27 @@ class MonitorTest(TempSettings, unittest.TestCase):
         # Данные на диске: следующая игра подставит их.
         self.assertEqual(self.mon.game_stats.settings('steam:7')['target_fps'], 48)
 
-    def test_remember_settings_ignores_unknown_keys_and_stopped_monitor(self):
+    def test_remember_settings_ignores_unknown_keys(self):
         self.start()
         self.detect_game_value = 'steam:7'
         self.mon._game_checked = -1e9
         self.mon._update_game()
         self.assertFalse(self.mon.remember_settings({'language': 'ru'}))
-        self.mon._running = False
-        self.assertFalse(self.mon.remember_settings({'target_fps': 48}))
         self.assertEqual(self.mon.game_stats.settings('steam:7'), {})
+
+    def test_remember_settings_needs_recent_detection(self):
+        """Остановленный монитор пишет, только если игру определили недавно (poll_game)."""
+        self.start()
+        self.detect_game_value = 'steam:7'
+        self.mon._game_checked = -1e9
+        self.mon._update_game()
+        self.mon._running = False
+        self.assertTrue(self.mon.remember_settings({'target_fps': 48}),
+                        'игру определили только что — писать можно')
+        self.mon._game_checked = time.monotonic() - 60.0
+        self.assertFalse(self.mon.remember_settings({'target_fps': 52}),
+                         'определение устарело: игра могла уже закрыться')
+        self.assertEqual(self.mon.game_stats.settings('steam:7'), {'target_fps': 48})
 
     def test_remember_settings_without_game(self):
         self.start()
@@ -219,6 +231,51 @@ class MonitorTest(TempSettings, unittest.TestCase):
         self.assertEqual(self.cfg.get_value('max_tdp'), 70.0)
         self.assertEqual(self.cfg.get_value('target_fps'), 120)
         self.assertLessEqual(self.cfg.get_value('min_tdp'), 70.0)
+
+    def test_start_with_the_same_game_reapplies_settings(self):
+        """Перезапуск Auto TDP в той же игре снова подставляет её настройки."""
+        self.detect_game_value = 'steam:1088710'
+        self.start(min_tdp=15, max_tdp=80, target_fps=40)
+        self.mon.remember_settings({'target_fps': 50, 'min_tdp': 20, 'max_tdp': 60})
+        self.mon.stop(reset_to_initial=False)
+        # Панель при включении передаёт общие значения из конфига — игра главнее.
+        self.cfg.set_value('min_tdp', 15)
+        self.cfg.set_value('max_tdp', 80)
+        self.cfg.set_value('target_fps', 40)
+        self.start(min_tdp=15, max_tdp=80, target_fps=40)
+        self.assertEqual(self.mon.target_fps, 50)
+        self.assertEqual(self.mon.min_tdp, 20)
+        self.assertEqual(self.mon.max_tdp, 60)
+        self.assertEqual(self.mon.settings_source, 'game')
+
+    def test_game_start_jumps_to_its_start_tdp(self):
+        self.mon.game_stats.put_settings('steam:1088710', {'initial_tdp': 48})
+        self.fps._default = {'fps': 50.0, 'cpu_load': 10.0, 'gpu_load': 10.0}
+        self.start()
+        self.detect_game_value = 'steam:1088710'
+        self.mon._game_checked = -1e9
+        self.mon._update_game(apply_level=True)
+        self.assertIn(48.0, self.tdp.writes, 'стартовый TDP игры применён сразу')
+
+    def test_poll_game_detects_and_applies_while_auto_tdp_is_off(self):
+        self.mon.game_stats.put_settings('steam:1088710', {'target_fps': 55, 'max_tdp': 60})
+        self.detect_game_value = 'steam:1088710'
+        self.mon._game_checked = -1e9
+        self.assertFalse(self.mon._running)
+        self.assertTrue(self.mon.poll_game())
+        self.assertEqual(self.mon.game, 'steam:1088710')
+        self.assertEqual(self.mon.settings_source, 'game')
+        self.assertEqual(self.mon.target_fps, 55)
+        self.assertEqual(self.cfg.get_value('target_fps'), 55)
+        self.assertEqual(self.mon.max_tdp, 60)
+
+    def test_poll_game_is_throttled(self):
+        self.detect_game_value = 'steam:1088710'
+        self.mon._game_checked = -1e9
+        self.mon.poll_game()
+        self.detect_game_value = 'steam:2'
+        self.mon.poll_game()                     # чаще, чем раз в GAME_DETECT_SEC
+        self.assertEqual(self.mon.game, 'steam:1088710')
 
     # --- имя игры ---------------------------------------------------------
     def test_game_name_comes_from_steam_library(self):

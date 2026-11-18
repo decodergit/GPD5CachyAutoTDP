@@ -118,6 +118,14 @@ class GameSettingsRpcTest(unittest.TestCase):
             def __init__(self):
                 self.remembered = []
                 self.params = []
+                self.polls = 0
+
+            def poll_game(self):
+                self.polls += 1
+                return True
+
+            def get_stats(self):
+                return {'state': 'stopped'}
 
             def remember_settings(self, values):
                 self.remembered.append(dict(values))
@@ -134,9 +142,13 @@ class GameSettingsRpcTest(unittest.TestCase):
         main.S.cfg = self.cfg
         main.S.monitor = self.monitor
 
+        self._active = main.S.active
+        main.S.active = True
+
     def tearDown(self):
         main.S.cfg = self._cfg
         main.S.monitor = self._monitor
+        main.S.active = self._active
 
     def test_set_config_value_passes_tdp_settings_to_monitor(self):
         self.assertTrue(asyncio.run(main.Plugin().set_config_value('target_fps', 50)))
@@ -156,6 +168,14 @@ class GameSettingsRpcTest(unittest.TestCase):
         self.assertEqual(self.monitor.remembered,
                          [{'min_tdp': 18.0, 'max_tdp': 65.0, 'target_fps': 45}])
         self.assertEqual(self.cfg.get_value('max_tdp'), 65.0)
+
+    def test_stats_detect_the_game_while_auto_tdp_is_off(self):
+        """Панель опрашивает состояние раз в 2 с — этим и определяется игра без Auto TDP."""
+        asyncio.run(main.Plugin().get_stats())
+        self.assertEqual(self.monitor.polls, 1)
+        main.S.active = False
+        asyncio.run(main.Plugin().get_stats())
+        self.assertEqual(self.monitor.polls, 1, 'выключенный плагин ничего не определяет')
 
     def test_rejected_value_is_not_remembered(self):
         self.assertFalse(asyncio.run(main.Plugin().set_config_value('target_fps', 500)))
