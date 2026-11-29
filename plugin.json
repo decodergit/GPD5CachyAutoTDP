@@ -4,5 +4,16 @@
   "flags": [
     "root"
   ],
-  "version": "3.10.0"
+  "version": "3.10.1",
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "utility",
+      "system",
+      "power",
+      "fan"
+    ],
+    "description": "Automatic TDP control to a target FPS and fan control for the GPD WIN 5 (Strix Halo) on CachyOS Handheld.",
+    "image": "https://raw.githubusercontent.com/decodergit/GPD5CachyAutoTDP/main/assets/preview.png"
+  }
 }

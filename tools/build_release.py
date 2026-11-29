@@ -34,7 +34,7 @@ TOP_FILES = [
     'dist/index.js', 'bin/README.txt',
     # RyzenAdj (LGPL-3.0) и тексты его лицензии: см. bin/README.txt.
     'bin/ryzenadj', 'bin/licenses/RyzenAdj-LGPL-3.0.txt', 'bin/licenses/GPL-3.0.txt',
-    'assets/icon.svg',
+    'assets/icon.svg', 'assets/logo.png', 'assets/preview.png',
 ]
 EXECUTABLES = {'bin/ryzenadj'}
 

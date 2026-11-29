@@ -126,6 +126,12 @@ npm run build   # dist/index.js
 
 The backend is plain Python and needs no build step.
 
+The catalog cover and logo are generated from the panel icon:
+
+```bash
+python3 tools/make_assets.py   # assets/logo.png, assets/preview.png
+```
+
 ## Tests
 
 The backend has a test suite that needs no hardware: the TDP backend, fan controller, sensors and the Steam library are replaced by temporary directories and stubs.

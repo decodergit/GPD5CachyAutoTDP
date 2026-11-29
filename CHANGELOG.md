@@ -1,3 +1,9 @@
+## 3.10.1
+
+- **Cover art and logo for the catalog.** `assets/preview.png` (1920x1080) and `assets/logo.png` (512x512) are drawn from the panel icon by `tools/make_assets.py`, so the icon in the panel, in `assets/icon.svg` and on the cover are the same drawing. Both are packaged into the Decky archive.
+- `plugin.json` gained the `publish` block (`tags`, `description`, `image`) and `api_version: 1`, which catalogs use to describe the plugin, and its `assets/` now ship in the archive.
+- No behavior changes.
+
 ## 3.10.0
 
 - **No more "+2 FPS".** The goal is now exactly the Target FPS: the plugin no longer aims two frames above what you asked for, and the panel shows the goal you configured. At 40 FPS this saves about 5 % of the TDP (the controller used to hold 42), about 7 % at 30 FPS.
